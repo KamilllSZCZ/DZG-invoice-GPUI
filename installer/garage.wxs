@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="*" Name="Dual Zone Garage" Manufacturer="Dual Zone Garage" Language="1045" Codepage="1250" Version="$(var.ProductVersion)" UpgradeCode="36AE9C60-C75E-4001-87C4-728FA31F258E">
+    <Package InstallerVersion="500" Compressed="yes" InstallScope="perUser" InstallPrivileges="limited" Platform="x64" />
+    <MajorUpgrade DowngradeErrorMessage="Zainstalowano już nowszą wersję Dual Zone Garage." />
+    <MediaTemplate EmbedCab="yes" />
+    <Icon Id="GarageIcon" SourceFile="installer\garage.ico" />
+    <Property Id="ARPPRODUCTICON" Value="GarageIcon" />
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="LocalAppDataFolder">
+        <Directory Id="INSTALLDIR" Name="Dual Zone Garage">
+          <Component Id="Garage" Guid="FC9B97AF-5263-49CB-8823-AC2565BFB467" Win64="yes">
+            <File Id="GarageExe" Source="target\release\dualzone-garage.exe" />
+            <RegistryValue Root="HKCU" Key="Software\DualZoneGarage\Desktop" Name="Version" Value="$(var.ProductVersion)" Type="string" KeyPath="yes" />
+            <RemoveFolder Id="RemoveApp" On="uninstall" />
+          </Component>
+        </Directory>
+      </Directory>
+      <Directory Id="ProgramMenuFolder">
+        <Component Id="Menu" Guid="B6D4AA97-62C7-41D6-BB95-130E80FB854E" Win64="yes">
+          <Shortcut Id="Launch" Name="Dual Zone Garage" Target="[INSTALLDIR]dualzone-garage.exe" WorkingDirectory="INSTALLDIR" Icon="GarageIcon" />
+          <RegistryValue Root="HKCU" Key="Software\DualZoneGarage\Desktop" Name="Shortcut" Value="1" Type="integer" KeyPath="yes" />
+        </Component>
+      </Directory>
+    </Directory>
+    <Feature Id="Main" Title="Dual Zone Garage" Level="1">
+      <ComponentRef Id="Garage" />
+      <ComponentRef Id="Menu" />
+    </Feature>
+  </Product>
+</Wix>
