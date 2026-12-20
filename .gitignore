@@ -1,0 +1,24 @@
+# Build and packaging
+/target/
+/dist/
+/.tools/
+
+# Local tools and logs
+/.vs/
+/.vscode/*
+!/.vscode/extensions.json
+/.idea/
+/graphify-out/
+/.superpowers/
+*.log
+*.local
+*.suo
+*.sw?
+.DS_Store
+Thumbs.db
+
+# Local SQLite profiles and sidecar files
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
