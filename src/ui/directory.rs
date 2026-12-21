@@ -8,6 +8,10 @@ pub(super) struct DirectoryList {
 }
 
 impl DirectoryList {
+    #[cfg(test)]
+    pub(super) fn exercise_search(&self, w: &mut Window, cx: &mut App) {
+        exercise_input!(self.query, w, cx);
+    }
     pub fn new(w: &mut Window, cx: &mut App) -> Self {
         Self {
             query: cx.new(|cx| InputState::new(w, cx).placeholder("Wyszukaj w kartotece")),
@@ -17,6 +21,11 @@ impl DirectoryList {
 }
 impl Workspace {
     pub(super) fn navigate(&mut self, page: Page, w: &mut Window, cx: &mut Context<Self>) {
+        if self.dialog_open {
+            return;
+        }
+        w.blur(cx);
+        self.invalidate_query();
         self.notice.clear();
         self.error = false;
         if self.form.page.parent() != page.parent() {
@@ -28,12 +37,14 @@ impl Workspace {
             self.search(dir, cx)
         }
     }
-    fn search(&mut self, dir: Directory, cx: &App) {
+    fn search(&mut self, dir: Directory, cx: &mut Context<Self>) {
         self.list.rows.clear();
-        match directories::list(&self.db, dir, &self.list.query.read(cx).value()) {
-            Ok(rows) => self.list.rows = rows,
-            Err(e) => self.fail(e),
-        }
+        let query = self.list.query.read(cx).value().to_string();
+        self.query(
+            cx,
+            move |db| directories::list(db, dir, &query),
+            |v, rows| v.list.rows = rows,
+        );
     }
     pub(super) fn directory_panel(
         &self,
@@ -66,6 +77,9 @@ impl Workspace {
                     })),
                 ),
         );
+        if self.loading {
+            return panel.child("Wczytywanie kartoteki…");
+        }
         if self.list.rows.is_empty() {
             panel = panel.child("Brak wpisów do wyświetlenia.");
         }
@@ -115,6 +129,7 @@ impl Workspace {
                                 if let Some((_, entry)) = this.list.rows.iter().find(|r| r.0 == id)
                                 {
                                     this.form = Form::edit(id, entry, w, cx);
+                                    this.invalidate_query();
                                     this.notice.clear();
                                     cx.notify();
                                 }
@@ -132,14 +147,17 @@ impl Workspace {
                                     format!("Usunąć wpis „{}” z kartoteki?", entry.name()),
                                     w,
                                     cx,
-                                    move |this, _, cx| match directories::remove(&this.db, dir, id)
-                                    {
-                                        Ok(()) => {
-                                            this.error = false;
-                                            this.notice = "Usunięto wpis.".into();
-                                            this.search(dir, cx);
-                                        }
-                                        Err(e) => this.fail(e),
+                                    move |this, w, cx| {
+                                        this.operation(
+                                            w,
+                                            cx,
+                                            move |db| directories::remove(db, dir, id),
+                                            move |v, (), _, cx| {
+                                                v.error = false;
+                                                v.notice = "Usunięto wpis.".into();
+                                                v.search(dir, cx);
+                                            },
+                                        )
                                     },
                                 );
                             },

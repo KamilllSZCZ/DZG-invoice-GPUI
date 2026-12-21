@@ -1,5 +1,22 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+#[cfg(test)]
+macro_rules! exercise_input {
+    ($field:expr, $window:expr, $cx:expr) => {{
+        $field.update($cx, |state, cx| {
+            let previous = state.value().to_string();
+            state.focus($window, cx);
+            state.set_value("Łódź 123", $window, cx);
+            assert!(state.focus_handle(cx).is_focused($window));
+            assert_eq!(state.value().as_ref(), "Łódź 123");
+            $window.blur(cx);
+            assert!(!state.focus_handle(cx).is_focused($window));
+            state.set_value(previous, $window, cx);
+        });
+    }};
+}
+
+mod diagnostics;
 mod files;
 mod form;
 mod ui;
@@ -24,11 +41,21 @@ fn launch() -> Result<(), Box<dyn std::error::Error>> {
     if !root.is_absolute() {
         return Err("Nieprawidłowa ścieżka APPDATA".into());
     }
-    run_profile(root)
+    let profile = root.clone();
+    let previous = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        diagnostics::record(&profile, "panic");
+        previous(info);
+    }));
+    run_profile(root.clone()).map_err(|error| {
+        diagnostics::record(&root, diagnostics::category(&error));
+        error.user_message().to_owned().into()
+    })
 }
-fn run_profile(root: PathBuf) -> Result<(), Box<dyn std::error::Error>> {
+fn run_profile(root: PathBuf) -> Result<(), dualzone_garage_lib::errors::AppError> {
     let db = DatabaseState::open_single_instance(root)?;
     let settings = settings::get_settings(&db)?;
+    let assets = ui::Assets::load(&db);
     gpui_kit::application()
         .with_assets(gpui_kit::assets::Assets)
         .run(move |cx| {
@@ -54,7 +81,7 @@ fn run_profile(root: PathBuf) -> Result<(), Box<dyn std::error::Error>> {
                 },
                 cx,
                 move |window, cx| {
-                    let view = cx.new(|cx| ui::Workspace::new(db, settings, window, cx));
+                    let view = cx.new(|cx| ui::Workspace::new(db, settings, assets, window, cx));
                     #[cfg(test)]
                     ui::smoke_test(view.clone(), window, cx);
                     view

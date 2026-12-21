@@ -1,6 +1,6 @@
 # Dual Zone Garage — plan projektu
 
-**Wydanie testowe 0.2.2** · Windows x64 · Rust 2024 · GPUI Kit 1.0.0 · GPUI 0.3.0 · SQLite, schemat 4
+**Wydanie testowe 0.3.0** · Windows x64 · Rust 2024 · GPUI Kit 1.0.0 · GPUI 0.3.0 · SQLite, schemat 4
 
 [Instrukcja użytkownika i kompilacji](README.md) · [Zasady pracy nad kodem](AGENTS.md) · [Testy i wyniki](#testy-i-wyniki) · [Dalsze prace](#dalsze-prace)
 
@@ -14,7 +14,7 @@ Podstawowy zakres MVP jest zaimplementowany. Wydanie pozostaje testowe. Przed u�
 
 [Menu i definicje formularzy](src/form.rs) obejmują 11 pozycji. Dwa dodatkowe widoki służą do edycji kontrahenta oraz pozycji katalogowej. Razem daje to 13 widoków objętych testem renderowania.
 
-| Pozycja menu | Zakres w wersji 0.2.2 |
+| Pozycja menu | Zakres w wersji 0.3.0 |
 | --- | --- |
 | **Pulpit** | Nazwa firmy, podgląd kolejnego numeru, skróty i do pięciu ostatnich dokumentów. |
 | **Nowa faktura** | Dane nabywcy, daty, płatność, waluta, status VAT sprzedawcy, uwagi i pozycje ręczne lub z katalogu. Podsumowanie kwot, zapis szkicu i wystawienie po potwierdzeniu. |
@@ -47,6 +47,10 @@ Aplikacja składa się z programu `dualzone-garage` oraz biblioteki `dualzone_ga
 
 `Workspace` chroni niezapisane formularze przy zmianie widoku i zamykaniu okna. Przed otwarciem dialogu systemowego usuwa fokus z pola, blokuje drugi dialog i uruchamia zadanie w tle. Wynik wraca do widoku w kontekście okna. Stały kursor w `apply_theme` i obsługa dialogów poza wątkiem interfejsu zabezpieczają przed ponownym wejściem w obsługę zdarzeń GPUI na Windows.
 
+Odczyt list odbywa się w tle przez `Workspace::query`. Po zmianie ekranu lub filtrów starszy wynik jest pomijany. `Workspace::operation` korzysta z mechanizmu dialogów, aby w trakcie zapisu, wystawiania lub generowania podglądu zablokować ponowne wywołanie i zamknięcie okna. Po anulowaniu dialogu aplikacja przywraca fokus. Przed zapisem potwierdzonej faktury porównuje zawartość edytora z danymi użytymi do potwierdzenia.
+
+[Diagnostyka](src/diagnostics.rs) zapisuje w profilu wyłącznie czas, wersję i kategorię błędu. Surowe komunikaty i wartości pól pozostają poza dziennikiem.
+
 ## Cykl życia faktury
 
 1. **Nowy formularz.** Aplikacja wczytuje domyślne ustawienia. Użytkownik podaje dane nabywcy, status VAT sprzedawcy oraz oznaczenia podatku. Dane rejestrowe i podatkowe wymagają weryfikacji przez użytkownika.
@@ -67,6 +71,7 @@ Instalacja MSI i samodzielny EXE używają tego samego profilu. Blokada pozwala 
 
 ```text
 %APPDATA%\pl.dualzonegarage.invoices\
+├── errors.log          Opcjonalny dziennik lokalny
 ├── instance.lock       Blokada profilu
 ├── data\
 │   ├── app.sqlite      Baza danych
@@ -89,20 +94,25 @@ Przed migracją istniejącego profilu należy zamknąć aplikację i skopiować 
 
 - [README](README.md) zawiera wymagania środowiska, polecenia Cargo i scenariusz testu interaktywnego. Po pobraniu zależności można uruchomić program przez `cargo run --locked --offline`.
 - [Skrypt wydania](installer/build.ps1) uruchamiany w PowerShell 7 kompiluje program w trybie `release`, pobiera WiX 3.14.1 i weryfikuje sumę SHA-256. [Definicja MSI](installer/garage.wxs) używa [ikony aplikacji](installer/garage.ico) i instaluje program dla bieżącego użytkownika.
-- W lokalnym katalogu `dist/` powstają `dualzone-garage.exe` i `DualZoneGarage-0.2.2-x64.msi`. Pakiet testowy nie jest podpisany cyfrowo. Ostrzeżenie WiX `ICE91` dotyczy instalacji w profilu użytkownika.
+- W lokalnym katalogu `dist/` powstają `dualzone-garage.exe` i `DualZoneGarage-0.3.0-x64.msi`. Pakiet testowy nie jest podpisany cyfrowo. Ostrzeżenie WiX `ICE91` dotyczy instalacji w profilu użytkownika.
 - Git pomija `dist/` i `target/`. Katalog `target/` zawiera odtwarzalne pliki robocze. Po `cargo clean` kolejna kompilacja instalatora ponownie pobiera WiX.
 - [Przykładowa faktura PDF](docs/example-invoice.pdf) zawiera dane testowe. [Archiwum Tauri 0.1.0](archive/tauri-0.1.0.zip) zachowuje wcześniejszy kod i dokumentację poza aktywnym procesem budowania.
 
+Zasady wersjonowania i opis zmian zawiera [CHANGELOG.md](CHANGELOG.md). [Windows CI](.github/workflows/ci.yml) sprawdza formatowanie, Clippy, domyślne testy, kompilację oraz zależności w Cargo.lock. Testy z oknem Windows uruchamiamy osobno według [README](README.md).
+
 ## Testy i wyniki
 
-Poniższe wyniki dotyczą wcześniejszych weryfikacji wydań. Przy kolejnych zmianach dobieraj kontrole według [AGENTS.md](AGENTS.md).
+Wyniki lokalnych kontroli na Windows x64. Testy bazy i interfejsu korzystały z profili tymczasowych.
 
 | Obszar | Dotychczasowa weryfikacja |
 | --- | --- |
-| Rust i SQLite | W wersji 0.2.2 przeszło 58 domyślnych testów Cargo. Obejmują m.in. migracje, obliczenia, numerację, kopie oraz [scenariusze integracyjne](tests/invoice_flow.rs) z wycofaniem transakcji, współbieżnym wystawianiem i wielostronicowym PDF. |
-| GPUI | Osobno przeszedł test `renders_all_pages` na tymczasowym profilu Windows. Obejmuje 13 widoków, operacje na dokumencie oraz zachowanie tekstu i pozycji przewijania po anulowaniu dialogu przy aktywnym polu. |
-| Obsługa faktury | W działającym oknie 0.2.2 sprawdzono edycję szkicu, wybór usługi, podsumowanie, anulowanie, wystawienie, eksport PDF i ponowny odczyt bazy. |
-| Instalator | Na Windows x64 sprawdzono instalację 0.2.1, aktualizację do 0.2.2, skrót w menu Start i odinstalowanie. Potwierdzono zgodność EXE w MSI z kompilacją wydania. |
+| Rust i SQLite | W 0.3.0 przeszło 60 testów domyślnych, w tym [testy integracyjne](tests/invoice_flow.rs), oraz kontrole formatowania i Clippy. |
+| GPUI | Test `renders_all_pages` objął 13 widoków, pola tekstowe, utratę i odzyskanie fokusu, 40 szybkich przejść, powtórzenie akcji, próbę zamknięcia okna podczas operacji i podgląd dokumentu. Po poprawieniu kolejności zamykania okna w teście przeszedł 10 razy z rzędu. |
+| Zużycie zasobów | Dwie pięciosekundowe próbki w kompilacji debug na Windows x64. W spoczynku na pulpicie aplikacji zmierzono 0% CPU i 94,6 MiB pamięci roboczej, a w podglądzie około 0,18% CPU i 116,3–116,6 MiB. Pomiar nie obejmował długotrwałej pracy. |
+| Obsługa faktury | W `interactive_invoice` na 0.3.0 wpisano Łódź, dodano usługę z katalogu i anulowano pierwsze potwierdzenie. Pole zachowało tekst, fokus i pozycję przewijania. Po wystawieniu i ponownym otwarciu bazy test potwierdził numer 1/2028 i kwotę 131,97 PLN brutto. |
+| Zgodność z 0.2.2 | Na danych testowych sprawdzono odczyt istniejącej bazy i odtworzenie ZIP. Zawartość oraz kwoty były zgodne. Po odtworzeniu kolejna faktura otrzymała numer 2/2028. |
+| Zależności | Audyt po aktualizacji nie zgłosił znanych podatności. Ostrzeżenia o braku utrzymania obejmowały `paste`, `rustybuzz`, `ttf-parser`, `zbus_names`, `zvariant` i `zvariant_derive`. Trzy ostatnie nie wystąpiły w drzewie zależności Windows x64. |
+| Instalator | Dla 0.3.0 potwierdzono wersję MSI i zgodność sum SHA-256 plików EXE z MSI, `dist/` i kompilacji wydania. WiX zgłosił ICE91 dla instalacji na koncie użytkownika. Instalację, aktualizację, skrót w menu Start i odinstalowanie sprawdzono dotąd tylko dla przejścia z 0.2.1 do 0.2.2. |
 | Druk | Druk wirtualny sprawdzono w wersji 0.2.0. Wydruk na fizycznej drukarce pozostaje niezweryfikowany. |
 
 ## Dalsze prace

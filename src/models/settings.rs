@@ -24,13 +24,6 @@ pub struct SellerProfile {
     pub website: Option<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct DocumentSellerSnapshot {
-    pub schema_version: u32,
-    pub common: SellerProfile,
-    pub document_extension: serde_json::Value,
-}
-
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct DocumentDefaults {
     pub document_type: DocumentTypeKey,
@@ -56,6 +49,16 @@ pub enum NumberResetPolicy {
     Yearly,
     Monthly,
     Never,
+}
+
+impl NumberResetPolicy {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Yearly => "yearly",
+            Self::Monthly => "monthly",
+            Self::Never => "never",
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -113,8 +116,7 @@ impl Default for DocumentTypeKey {
 
 #[cfg(test)]
 mod tests {
-    use super::{AppSettings, DocumentSellerSnapshot, DocumentTypeKey, SellerProfile};
-    use serde_json::json;
+    use super::{AppSettings, DocumentTypeKey, NumberResetPolicy, SellerProfile};
 
     #[test]
     fn seller_profile_allows_unregistered_optional_fields() {
@@ -130,19 +132,14 @@ mod tests {
     }
 
     #[test]
-    fn document_snapshot_supports_versioned_type_extension() {
-        let snapshot = DocumentSellerSnapshot {
-            schema_version: 2,
-            common: SellerProfile::default(),
-            document_extension: json!({ "custom_registration": "local value" }),
-        };
-        let value = serde_json::to_value(snapshot).unwrap();
-        assert_eq!(value["schema_version"], 2);
-        assert_eq!(
-            value["document_extension"]["custom_registration"],
-            "local value"
-        );
-
+    fn numbering_keys_match_stored_values() {
+        for policy in [
+            NumberResetPolicy::Yearly,
+            NumberResetPolicy::Monthly,
+            NumberResetPolicy::Never,
+        ] {
+            assert_eq!(serde_json::to_value(policy).unwrap(), policy.as_str());
+        }
         let key = DocumentTypeKey::invoice();
         assert_eq!(serde_json::to_string(&key).unwrap(), "\"invoice\"");
         assert_eq!(key.as_str(), "invoice");

@@ -155,6 +155,9 @@ fn multipage_pdf() {
     d.lines = vec![d.lines[0].clone(); 55];
     let doc = Document::new(&issue(&db, None, &d).unwrap()).unwrap();
     assert!(doc.count() > 1);
+    assert!(doc.png(doc.count(), 1).is_err());
+    assert!(doc.png(0, 0).is_err());
+    assert!(doc.png(0, u32::MAX).is_err());
     let pdf = doc.pdf().unwrap();
     assert!(pdf.starts_with(b"%PDF-"));
     assert!(doc.png(0, 1).unwrap().starts_with(b"\x89PNG"));
@@ -162,6 +165,15 @@ fn multipage_pdf() {
         std::fs::write("target/test-invoice.pdf", pdf).unwrap()
     }
 }
+#[test]
+fn inconsistent_snapshot_cannot_overflow_rendering() {
+    let (_temp, db, mut d) = setup();
+    d.lines.push(d.lines[0].clone());
+    let mut invoice = issue(&db, None, &d).unwrap();
+    invoice.rows[0].amounts.net = i64::MAX;
+    assert!(Document::new(&invoice).is_err());
+}
+
 #[test]
 fn concurrent_issue_and_reopen() {
     let (temp, db, d) = setup();

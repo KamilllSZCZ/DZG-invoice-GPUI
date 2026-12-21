@@ -136,7 +136,7 @@ pub fn choices(key: &str) -> &'static [(&'static str, &'static str)] {
 }
 
 use serde_json::Value;
-pub fn initial(page: Page, s: &AppSettings) -> Value {
+fn initial(page: Page, s: &AppSettings) -> Value {
     match page {
         Company => serde_json::to_value(&s.company),
         Defaults => serde_json::to_value(&s.document_defaults),
@@ -157,7 +157,7 @@ pub fn initial(page: Page, s: &AppSettings) -> Value {
                 .collect(),
         )),
     }
-    .expect("settings consist of serializable primitives")
+    .unwrap_or_default()
 }
 
 fn parse(key: &str, raw: &str) -> Result<Value, AppError> {
@@ -271,15 +271,43 @@ impl Form {
             controls,
         }
     }
+    #[cfg(test)]
+    pub(crate) fn set_test_field(&self, key: &str, value: &str, w: &mut Window, cx: &mut App) {
+        let index = self
+            .page
+            .fields()
+            .iter()
+            .position(|(name, _)| *name == key)
+            .unwrap();
+        let Control::Line(field) = &self.controls[index] else {
+            panic!("Expected line input")
+        };
+        field.update(cx, |state, cx| state.set_value(value.to_owned(), w, cx));
+    }
+
+    #[cfg(test)]
+    pub(crate) fn exercise_fields(&self, w: &mut Window, cx: &mut App) {
+        for control in &self.controls {
+            match control {
+                Control::Line(field) => exercise_input!(field, w, cx),
+                Control::Multi(field) => exercise_input!(field, w, cx),
+                Control::Choice(_) => (),
+            }
+        }
+        assert!(!self.dirty(cx));
+    }
+
     pub fn input(&self, i: usize) -> Option<AnyElement> {
-        match &self.controls[i] {
+        match self.controls.get(i)? {
             Control::Line(e) => Some(Input::new(e).into_any_element()),
             Control::Multi(e) => Some(Textarea::new(e).into_any_element()),
             _ => None,
         }
     }
     pub fn choose(&mut self, i: usize, value: &str) {
-        self.controls[i] = Control::Choice(value.into());
+        if let Some(Control::Choice(current)) = self.controls.get_mut(i) {
+            *current = value.into();
+        }
     }
     pub fn raw(&self, i: usize, cx: &App) -> String {
         match &self.controls[i] {
@@ -289,6 +317,12 @@ impl Form {
         }
     }
     pub fn draft(&self, cx: &App) -> Result<Value, AppError> {
+        if !self.page.fields().is_empty() && !self.original.is_object() {
+            return Err(AppError::new(
+                "serialization_error",
+                "Nie udało się odczytać danych formularza.",
+            ));
+        }
         let mut draft = self.original.clone();
         for (i, &(key, _)) in self.page.fields().iter().enumerate() {
             let value = self.raw(i, cx);
@@ -303,13 +337,24 @@ impl Form {
     pub fn dirty(&self, cx: &App) -> bool {
         !self.draft(cx).is_ok_and(|v| v == self.original)
     }
-    pub fn save(&self, db: &DatabaseState, cx: &App) -> Result<(), AppError> {
+    pub fn prepare_save(
+        &self,
+        cx: &App,
+    ) -> Result<
+        impl FnOnce(&DatabaseState) -> Result<(), AppError> + Send + 'static + use<>,
+        AppError,
+    > {
         let data = self.draft(cx)?;
+        let page = self.page;
+        let id = self.id;
+        Ok(move |db: &DatabaseState| Self::save(db, page, id, data))
+    }
+    fn save(db: &DatabaseState, page: Page, id: Option<i64>, data: Value) -> Result<(), AppError> {
         fn decode<T: serde::de::DeserializeOwned>(data: Value) -> Result<T, AppError> {
             serde_json::from_value(data)
                 .map_err(|_| AppError::new("validation_error", "Sprawdź dane formularza."))
         }
-        match self.page {
+        match page {
             Company => {
                 settings::save_company_settings(db, decode(data)?)?;
             }
@@ -325,14 +370,19 @@ impl Form {
             Appearance => {
                 settings::save_appearance_settings(db, decode(data)?)?;
             }
-            CustomerEditor => directories::save(db, self.id, Entry::Customer(decode(data)?))?,
+            CustomerEditor => directories::save(db, id, Entry::Customer(decode(data)?))?,
             ItemEditor => {
                 let mut data = data;
                 data["price_grosz"] =
                     directories::price(data["price"].as_str().unwrap_or_default())?.into();
-                directories::save(db, self.id, Entry::Item(decode(data)?))?;
+                directories::save(db, id, Entry::Item(decode(data)?))?;
             }
-            Home | Invoice | History | Customers | Catalog | Backup => unreachable!(),
+            Home | Invoice | History | Customers | Catalog | Backup => {
+                return Err(AppError::new(
+                    "validation_error",
+                    "Ten widok nie zawiera formularza do zapisania.",
+                ));
+            }
         }
         Ok(())
     }

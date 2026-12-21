@@ -9,40 +9,12 @@ use std::sync::Mutex;
 pub struct DatabaseState {
     assets_lock: Mutex<()>,
     connection: Mutex<Option<Connection>>,
+    profile_dir: PathBuf,
     data_dir: PathBuf,
     assets_dir: PathBuf,
     recovery_dir: PathBuf,
     // Drop the process lock after closing SQLite and all other state resources.
     instance_lock: Option<fs::File>,
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn only_one_app_instance_can_own_a_profile_until_its_connection_closes() {
-        let directory = tempfile::tempdir().unwrap();
-        let state = DatabaseState::open_single_instance(directory.path().into()).unwrap();
-        assert_eq!(
-            DatabaseState::open_single_instance(directory.path().into())
-                .err()
-                .unwrap()
-                .code,
-            "app_already_running"
-        );
-        drop(state);
-        let reopened = DatabaseState::open_single_instance(directory.path().into()).unwrap();
-        reopened
-            .with_connection(|connection| {
-                connection.execute(
-                    "INSERT INTO settings(key,value_json) VALUES ('probe','{}')",
-                    [],
-                )?;
-                Ok(())
-            })
-            .unwrap();
-    }
 }
 
 impl DatabaseState {
@@ -102,16 +74,13 @@ impl DatabaseState {
         fs::create_dir_all(&assets_dir)?;
         fs::create_dir_all(&recovery_dir)?;
 
-        let database_path = active_data_dir.join("app.sqlite");
-        let mut connection = Connection::open(database_path)?;
-        connection.pragma_update(None, "foreign_keys", true)?;
-        connection.busy_timeout(std::time::Duration::from_secs(5))?;
-        migrations::run(&mut connection)?;
+        let connection = Self::connect(&active_data_dir)?;
 
         Ok(Self {
             instance_lock: None,
             assets_lock: Mutex::new(()),
             connection: Mutex::new(Some(connection)),
+            profile_dir: data_dir,
             data_dir: active_data_dir,
             assets_dir,
             recovery_dir,
@@ -122,14 +91,16 @@ impl DatabaseState {
         &self,
         operation: impl FnOnce(&mut Connection) -> Result<T, AppError>,
     ) -> Result<T, AppError> {
-        let mut guard = self
-            .connection
-            .lock()
-            .map_err(|_| AppError::new("database_lock_error", "Database lock is poisoned"))?;
-        let connection = guard
-            .as_mut()
-            .ok_or_else(|| AppError::new("database_closed", "Database connection is closed"))?;
-        operation(connection)
+        self.with_exclusive(|slot| {
+            let connection = slot.as_mut().ok_or_else(|| {
+                AppError::new("database_closed", "Połączenie z bazą jest zamknięte.")
+            })?;
+            operation(connection)
+        })
+    }
+
+    pub fn profile_dir(&self) -> &Path {
+        &self.profile_dir
     }
 
     pub(crate) fn with_assets<T>(
@@ -160,7 +131,11 @@ impl DatabaseState {
     }
 
     pub(crate) fn reopen(&self) -> Result<Connection, AppError> {
-        let mut c = Connection::open(self.data_dir.join("app.sqlite"))?;
+        Self::connect(&self.data_dir)
+    }
+
+    fn connect(dir: &Path) -> Result<Connection, AppError> {
+        let mut c = Connection::open(dir.join("app.sqlite"))?;
         c.pragma_update(None, "foreign_keys", true)?;
         c.busy_timeout(std::time::Duration::from_secs(5))?;
         migrations::run(&mut c)?;
@@ -173,5 +148,34 @@ impl DatabaseState {
 
     pub fn recovery_dir(&self) -> &Path {
         &self.recovery_dir
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_one_app_instance_can_own_a_profile_until_its_connection_closes() {
+        let directory = tempfile::tempdir().unwrap();
+        let state = DatabaseState::open_single_instance(directory.path().into()).unwrap();
+        assert_eq!(
+            DatabaseState::open_single_instance(directory.path().into())
+                .err()
+                .unwrap()
+                .code,
+            "app_already_running"
+        );
+        drop(state);
+        let reopened = DatabaseState::open_single_instance(directory.path().into()).unwrap();
+        reopened
+            .with_connection(|connection| {
+                connection.execute(
+                    "INSERT INTO settings(key,value_json) VALUES ('probe','{}')",
+                    [],
+                )?;
+                Ok(())
+            })
+            .unwrap();
     }
 }

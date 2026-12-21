@@ -18,6 +18,26 @@ impl AppError {
         }
     }
 
+    pub fn user_message(&self) -> &str {
+        match self.code.as_str() {
+            "database_error" => {
+                "Nie można wykonać operacji na bazie danych. Sprawdź dostęp do profilu i spróbuj ponownie."
+            }
+            "filesystem_error" => {
+                "Nie można odczytać lub zapisać pliku. Sprawdź uprawnienia i wolne miejsce."
+            }
+            "unsupported_schema_version" => {
+                "Baza pochodzi z nowszej wersji aplikacji. Zaktualizuj program."
+            }
+            _ => self
+                .field_errors
+                .as_ref()
+                .and_then(|v| v.as_object())
+                .and_then(|m| m.values().find_map(|s| s.as_str()))
+                .unwrap_or(&self.message),
+        }
+    }
+
     pub fn with_field_errors(mut self, field_errors: serde_json::Value) -> Self {
         self.field_errors = Some(field_errors);
         self

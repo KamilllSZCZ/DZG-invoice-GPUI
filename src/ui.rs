@@ -3,6 +3,7 @@ mod directory;
 mod editor;
 mod history;
 use crate::{
+    diagnostics,
     files::{self, FileAction},
     form::{Form, MENU, Page, choices},
 };
@@ -31,12 +32,36 @@ pub fn apply_theme(p: &AppPreferences, cx: &mut App) {
     });
 }
 
+pub struct Assets {
+    logo: Result<Option<Arc<Image>>, AppError>,
+    preview: Result<String, AppError>,
+}
+
+impl Assets {
+    pub fn load(db: &DatabaseState) -> Self {
+        Self {
+            logo: files::logo(db),
+            preview: Self::number(db),
+        }
+    }
+    fn number(db: &DatabaseState) -> Result<String, AppError> {
+        numbering::preview_next_number(db, DocumentTypeKey::invoice()).map(|n| {
+            format!(
+                "Następny numer według zapisanych ustawień     {}",
+                n.formatted_number
+            )
+        })
+    }
+}
+
 pub struct Workspace {
     editor: Option<editor::Editor>,
     history: history::History,
     list: directory::DirectoryList,
     db: Arc<DatabaseState>,
     dialog_open: bool,
+    query_id: u64,
+    loading: bool,
     saved: AppSettings,
     form: Form,
     logo: Option<Arc<Image>>,
@@ -58,19 +83,12 @@ fn button(id: impl Into<ElementId>, label: &'static str, active: bool) -> Statef
         .hover(move |d| d.bg(rgb(if active { 0xff8a30 } else { 0x53415b })))
         .child(label)
 }
-fn error_text(e: AppError) -> String {
-    e.field_errors
-        .as_ref()
-        .and_then(|v| v.as_object())
-        .and_then(|m| m.values().find_map(|s| s.as_str()))
-        .map(str::to_owned)
-        .unwrap_or(e.message)
-}
 
 impl Workspace {
     pub fn new(
         db: DatabaseState,
         saved: AppSettings,
+        assets: Assets,
         w: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -79,16 +97,7 @@ impl Workspace {
             let Some(view) = view.upgrade() else {
                 return true;
             };
-            view.update(cx, |v, cx| {
-                if v.dialog_open {
-                    return false;
-                }
-                if v.can_leave(cx) {
-                    return true;
-                }
-                v.confirm_discard(w, cx, |_, w, _| w.remove_window());
-                false
-            })
+            view.update(cx, |v, cx| v.request_close(w, cx))
         });
         let form = Form::new(Page::Home, &saved, w, cx);
         let mut result = Self {
@@ -97,6 +106,8 @@ impl Workspace {
             list: directory::DirectoryList::new(w, cx),
             db: Arc::new(db),
             dialog_open: false,
+            query_id: 0,
+            loading: false,
             saved,
             form,
             logo: None,
@@ -104,10 +115,21 @@ impl Workspace {
             error: false,
             preview: String::new(),
         };
-        result.refresh_assets();
+        result.apply_assets(assets, cx);
         result.load_documents(cx);
         result
     }
+    fn request_close(&mut self, w: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.dialog_open {
+            return false;
+        }
+        if self.can_leave(cx) {
+            return true;
+        }
+        self.confirm_discard(w, cx, |_, w, _| w.remove_window());
+        false
+    }
+
     fn can_leave(&self, cx: &App) -> bool {
         !self.form.dirty(cx) && !self.editor.as_ref().is_some_and(|e| e.dirty(cx))
     }
@@ -124,6 +146,7 @@ impl Workspace {
             return;
         }
         self.dialog_open = true;
+        let focus = w.focused(cx);
         w.blur(cx);
         cx.notify();
         let task = cx.background_spawn(async move { work() });
@@ -133,10 +156,67 @@ impl Workspace {
                 if let Some(view) = view.upgrade() {
                     view.update(cx, |v, cx| {
                         v.dialog_open = false;
+                        if let Some(handle) = focus {
+                            w.focus(&handle, cx);
+                        }
                         finish(v, result, w, cx);
                         cx.notify();
                     });
                 }
+            });
+        })
+        .detach();
+    }
+
+    // Writes and expensive previews are exclusive. Capture form data before dispatch.
+    fn operation<T: Send + 'static>(
+        &mut self,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+        work: impl FnOnce(&DatabaseState) -> Result<T, AppError> + Send + 'static,
+        finish: impl FnOnce(&mut Self, T, &mut Window, &mut Context<Self>) + 'static,
+    ) {
+        let db = self.db.clone();
+        self.dialog(
+            w,
+            cx,
+            move || work(&db),
+            move |v, result, w, cx| match result {
+                Ok(value) => finish(v, value, w, cx),
+                Err(error) => v.fail(error, cx),
+            },
+        );
+    }
+
+    fn invalidate_query(&mut self) {
+        self.query_id = self.query_id.wrapping_add(1);
+        self.loading = false;
+    }
+
+    // Only the most recent read for the current page can update its list.
+    fn query<T: Send + 'static>(
+        &mut self,
+        cx: &mut Context<Self>,
+        work: impl FnOnce(&DatabaseState) -> Result<T, AppError> + Send + 'static,
+        finish: impl FnOnce(&mut Self, T) + 'static,
+    ) {
+        self.invalidate_query();
+        self.loading = true;
+        let id = self.query_id;
+        let db = self.db.clone();
+        let task = cx.background_spawn(async move { work(&db) });
+        cx.spawn(async move |view, cx| {
+            let result = task.await;
+            let _ = view.update(cx, |v, cx| {
+                if id != v.query_id {
+                    return;
+                }
+                v.loading = false;
+                match result {
+                    Ok(value) => finish(v, value),
+                    Err(error) => v.fail(error, cx),
+                }
+                cx.notify();
             });
         })
         .detach();
@@ -177,35 +257,84 @@ impl Workspace {
             self.ask("Odrzucić niezapisane zmiany formularza?".into(), w, cx, yes);
         }
     }
-    fn fail(&mut self, e: AppError) {
-        self.notice = error_text(e);
-        self.error = true;
-    }
-    fn refresh_assets(&mut self) {
-        self.logo = None;
-        match files::logo(&self.db) {
-            Ok(logo) => self.logo = logo,
-            Err(e) => self.fail(e),
-        }
-        self.preview = match numbering::preview_next_number(&self.db, DocumentTypeKey::invoice()) {
-            Ok(n) => format!(
-                "Następny numer według zapisanych ustawień     {}",
-                n.formatted_number
-            ),
-            Err(e) => error_text(e),
-        };
-    }
     pub fn changed(&mut self, cx: &mut Context<Self>) {
         self.notice.clear();
         self.error = false;
         cx.notify();
     }
-    fn reload(&mut self, w: &mut Window, cx: &mut Context<Self>) -> Result<(), AppError> {
-        self.saved = settings::get_settings(&self.db)?;
+
+    fn fail(&mut self, e: AppError, cx: &mut Context<Self>) {
+        let profile = self.db.profile_dir().to_owned();
+        let event = diagnostics::category(&e);
+        cx.background_spawn(async move { diagnostics::record(&profile, event) })
+            .detach();
+        self.notice = e.user_message().to_owned();
+        self.error = true;
+        cx.notify();
+    }
+
+    fn apply_assets(&mut self, assets: Assets, cx: &mut Context<Self>) {
+        self.logo = match assets.logo {
+            Ok(logo) => logo,
+            Err(e) => {
+                self.fail(e, cx);
+                None
+            }
+        };
+        self.apply_number(assets.preview, cx);
+    }
+
+    fn apply_number(&mut self, preview: Result<String, AppError>, cx: &mut Context<Self>) {
+        self.preview = match preview {
+            Ok(value) => value,
+            Err(e) => {
+                let message = e.user_message().to_owned();
+                self.fail(e, cx);
+                message
+            }
+        };
+    }
+
+    fn reload(
+        &mut self,
+        saved: AppSettings,
+        assets: Assets,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.saved = saved;
         self.form = Form::new(self.form.page, &self.saved, w, cx);
         apply_theme(&self.saved.preferences, cx);
-        self.refresh_assets();
-        Ok(())
+        self.apply_assets(assets, cx);
+    }
+
+    fn save_form(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let save = match self.form.prepare_save(cx) {
+            Ok(save) => save,
+            Err(e) => return self.fail(e, cx),
+        };
+        let parent = self.form.page.parent();
+        self.operation(
+            w,
+            cx,
+            move |db| {
+                save(db)?;
+                if parent.directory().is_some() {
+                    return Ok(None);
+                }
+                Ok(Some((settings::get_settings(db)?, Assets::load(db))))
+            },
+            move |v, result, w, cx| {
+                v.error = false;
+                if let Some((saved, assets)) = result {
+                    v.notice = "Zapisano zmiany.".into();
+                    v.reload(saved, assets, w, cx);
+                } else {
+                    v.navigate(parent, w, cx);
+                    v.notice = "Zapisano wpis.".into();
+                }
+            },
+        );
     }
     fn file_button(
         &self,
@@ -215,25 +344,37 @@ impl Workspace {
         cx: &Context<Self>,
     ) -> Stateful<Div> {
         button(id, label, false).on_click(cx.listener(move |this, _, w, cx| {
-            let db = this.db.clone();
-            this.dialog(
+            this.operation(
                 w,
                 cx,
-                move || action.run(&db),
-                move |this, result, w, cx| match result {
-                    Ok(Some(message)) => {
-                        this.notice = message;
-                        this.error = false;
-                        if matches!(action, FileAction::Restore) {
-                            if let Err(e) = this.reload(w, cx) {
-                                this.fail(e)
+                move |db| {
+                    let message = action.run(db)?;
+                    let saved = if message.is_some() && matches!(action, FileAction::Restore) {
+                        Some(settings::get_settings(db)?)
+                    } else {
+                        None
+                    };
+                    let assets = (message.is_some()
+                        && matches!(
+                            action,
+                            FileAction::Restore | FileAction::AddLogo | FileAction::RemoveLogo
+                        ))
+                    .then(|| Assets::load(db));
+                    Ok((message, saved, assets))
+                },
+                |v, (message, saved, assets), w, cx| {
+                    if let Some(message) = message {
+                        v.notice = message;
+                        v.error = false;
+                        if let Some(assets) = assets {
+                            if let Some(saved) = saved {
+                                v.history = history::History::new(w, cx);
+                                v.reload(saved, assets, w, cx);
+                            } else {
+                                v.apply_assets(assets, cx);
                             }
-                        } else if matches!(action, FileAction::AddLogo | FileAction::RemoveLogo) {
-                            this.refresh_assets()
                         }
                     }
-                    Ok(None) => (),
-                    Err(e) => this.fail(e),
                 },
             );
         }))
@@ -254,15 +395,15 @@ impl Workspace {
             .border_color(rgb(if modern { 0xff6f00 } else { 0x353544 }))
             .child(div().text_xs().child("WZÓR   /   DANE PRZYKŁADOWE"))
             .child(div().text_xl().child("Faktura   WZÓR/1"));
-        if visible("show_logo") {
-            if let Some(logo) = &self.logo {
-                panel = panel.child(
-                    img(logo.clone())
-                        .w_24()
-                        .h_12()
-                        .object_fit(ObjectFit::Contain),
-                );
-            }
+        if visible("show_logo")
+            && let Some(logo) = &self.logo
+        {
+            panel = panel.child(
+                img(logo.clone())
+                    .w_24()
+                    .h_12()
+                    .object_fit(ObjectFit::Contain),
+            );
         }
         panel = panel.child("Przykładowy sprzedawca");
         for (key, label) in [
@@ -415,6 +556,9 @@ impl Render for Workspace {
                             current == value || (current.is_empty() && j == 0 && key != "kind"),
                         )
                         .on_click(cx.listener(move |this, _, _, cx| {
+                            if this.form.page != page || this.dialog_open {
+                                return;
+                            }
                             this.form.choose(i, value);
                             this.notice.clear();
                             cx.notify();
@@ -504,23 +648,7 @@ impl Render for Workspace {
                 )
                 .child(button("save", "Zapisz zmiany", true).on_click(cx.listener(
                     |this, _, w, cx| {
-                        this.error = false;
-                        this.notice = "Zapisano zmiany.".into();
-                        if let Err(e) = this.form.save(&this.db, cx).and_then(|_| {
-                            let parent = this.form.page.parent();
-                            if parent.directory().is_some() {
-                                this.navigate(parent, w, cx);
-                                if !this.error {
-                                    this.notice = "Zapisano wpis.".into();
-                                }
-                                Ok(())
-                            } else {
-                                this.reload(w, cx)
-                            }
-                        }) {
-                            this.fail(e)
-                        }
-                        cx.notify();
+                        this.save_form(w, cx);
                     },
                 )));
         }
@@ -560,6 +688,32 @@ impl Render for Workspace {
 #[cfg(test)]
 pub static RENDERED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 #[cfg(test)]
+fn step_when_ready(
+    view: Entity<Workspace>,
+    window: &Window,
+    step: usize,
+    start: std::time::Instant,
+) {
+    window.on_next_frame(move |w, cx| {
+        assert!(start.elapsed().as_secs() < 30, "Timeout at step {step}");
+        let v = view.read(cx);
+        if v.loading || v.dialog_open {
+            step_when_ready(view, w, step, start);
+            return;
+        }
+        assert!(!v.error, "Step {step}: {}", v.notice);
+        w.refresh();
+        w.draw(cx).clear(cx);
+        if step == 7 {
+            editor::exercise_focused_dialog(&view, w, cx);
+        } else {
+            history::exercise_documents(&view, w, cx, step);
+            step_when_ready(view, w, step + 1, start);
+        }
+    });
+}
+
+#[cfg(test)]
 pub fn smoke_test(view: Entity<Workspace>, window: &mut Window, cx: &mut App) {
     window.defer(cx, move |w, cx| {
         for page in MENU
@@ -570,14 +724,28 @@ pub fn smoke_test(view: Entity<Workspace>, window: &mut Window, cx: &mut App) {
             view.update(cx, |v, cx| {
                 v.navigate(page, w, cx);
                 assert!(!v.error, "{}", v.notice);
-                assert!(!v.form.dirty(cx));
+                v.form.exercise_fields(w, cx);
+                if page.directory().is_some() {
+                    v.list.exercise_search(w, cx);
+                }
                 cx.notify();
             });
             w.refresh();
             w.draw(cx).clear(cx);
             eprintln!("Rendered page {}", page as usize);
         }
-        history::exercise_documents(&view, w, cx);
-        editor::exercise_focused_dialog(&view, w, cx);
+        view.update(cx, |v, cx| {
+            v.query(
+                cx,
+                |_| Ok(()),
+                |_, ()| panic!("stale query updated a later page"),
+            );
+            for _ in 0..10 {
+                for page in [Page::History, Page::Customers, Page::Catalog, Page::Home] {
+                    v.navigate(page, w, cx);
+                }
+            }
+        });
+        step_when_ready(view, w, 0, std::time::Instant::now());
     });
 }

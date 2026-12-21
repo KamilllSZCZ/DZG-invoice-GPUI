@@ -59,29 +59,6 @@ pub fn get_settings(state: &DatabaseState) -> Result<AppSettings, AppError> {
     })
 }
 
-pub fn save_settings(state: &DatabaseState, settings: &AppSettings) -> Result<(), AppError> {
-    validate_company(&settings.company)?;
-    validate_appearance(&settings.appearance)?;
-    validate_preferences(&settings.preferences)?;
-    state.with_connection(|connection| {
-        let transaction = connection.transaction().map_err(AppError::from)?;
-        write_json(&transaction, "company", &settings.company)?;
-        write_json(&transaction, "document_defaults", &settings.document_defaults)?;
-        write_json(&transaction, "appearance", &settings.appearance)?;
-        write_json(&transaction, "preferences", &settings.preferences)?;
-        transaction.execute("DELETE FROM numbering_series", []).map_err(AppError::from)?;
-        for series in &settings.numbering {
-            let next_counter = i64::try_from(series.next_counter)
-                .map_err(|_| validation_error("numbering", "Numbering counter is too large"))?;
-            transaction.execute(
-                "INSERT INTO numbering_series (document_type, prefix, format, reset_policy, next_counter) VALUES (?1, ?2, ?3, ?4, ?5)",
-                rusqlite::params![series.document_type.as_str(), series.prefix, series.format, serde_json::to_value(series.reset_policy).unwrap().as_str().unwrap_or("never"), next_counter],
-            ).map_err(AppError::from)?;
-        }
-        transaction.commit().map_err(AppError::from)
-    })
-}
-
 pub fn save_company_settings(
     state: &DatabaseState,
     input: SellerProfile,
@@ -159,21 +136,21 @@ fn set_company_logo_locked(
         _ => {
             return Err(validation_error(
                 "logo",
-                "Only PNG and JPEG logos are supported",
+                "Wybierz logo w formacie PNG lub JPEG.",
             ));
         }
     };
     if extension != expected_extension && !(format == ImageFormat::Jpeg && extension == "jpeg") {
         return Err(validation_error(
             "logo",
-            "Logo file extension does not match its image format",
+            "Rozszerzenie pliku logo nie odpowiada formatowi obrazu.",
         ));
     }
     let pixels = u64::from(dimensions.0) * u64::from(dimensions.1);
     if pixels > MAX_LOGO_PIXELS {
         return Err(validation_error(
             "logo",
-            "Logo exceeds the 25-megapixel limit",
+            "Logo przekracza limit 25 megapikseli.",
         ));
     }
 
@@ -237,7 +214,7 @@ pub(super) fn get_company_logo_data_url_locked(
     if !is_managed_logo_path(state, &path) {
         return Err(AppError::new(
             "settings_error",
-            "Stored company logo path is not managed by the application",
+            "Logo wskazuje poza katalog zasobów aplikacji.",
         ));
     }
     let bytes = read_limited(&path)?;
@@ -252,7 +229,7 @@ pub(super) fn get_company_logo_data_url_locked(
         _ => {
             return Err(AppError::new(
                 "settings_error",
-                "Stored logo has an unsupported or mismatched format",
+                "Format zapisanego logo jest nieobsługiwany lub niezgodny z rozszerzeniem.",
             ));
         }
     };
@@ -349,19 +326,19 @@ fn validate_preferences(preferences: &AppPreferences) -> Result<(), AppError> {
             "Wybierz gęstość komfortową lub kompaktową.",
         ));
     }
-    if let Some(theme) = &preferences.theme {
-        if !["light", "dark", "system"].contains(&theme.as_str()) {
-            return Err(validation_error(
-                "theme",
-                "Theme must be light, dark, or system",
-            ));
-        }
+    if let Some(theme) = &preferences.theme
+        && !["light", "dark", "system"].contains(&theme.as_str())
+    {
+        return Err(validation_error(
+            "theme",
+            "Wybierz motyw jasny, ciemny lub systemowy.",
+        ));
     }
     Ok(())
 }
 
 fn validation_error(field: &str, message: &str) -> AppError {
-    AppError::new("validation_error", "One or more settings are invalid")
+    AppError::new("validation_error", "Sprawdź dane formularza.")
         .with_field_errors(serde_json::json!({ field: message }))
 }
 
@@ -382,7 +359,7 @@ pub(super) fn read_json<T: serde::de::DeserializeOwned>(
             serde_json::from_str(&json).map_err(|_| {
                 AppError::new(
                     "settings_error",
-                    format!("Stored {key} settings are invalid"),
+                    format!("Nieprawidłowe ustawienia ({key})."),
                 )
             })
         })
@@ -395,13 +372,10 @@ fn write_json<T: serde::Serialize>(
     value: &T,
 ) -> Result<(), AppError> {
     let mut value = serde_json::to_value(value)
-        .map_err(|_| AppError::new("serialization_error", "Could not serialize settings"))?;
-    let value_object = value.as_object_mut().ok_or_else(|| {
-        AppError::new(
-            "serialization_error",
-            "Settings payload must be a JSON object",
-        )
-    })?;
+        .map_err(|_| AppError::new("serialization_error", "Nie można zapisać ustawień."))?;
+    let value_object = value
+        .as_object_mut()
+        .ok_or_else(|| AppError::new("serialization_error", "Nieprawidłowy format ustawień."))?;
 
     let existing: Option<String> = transaction
         .query_row(
@@ -415,13 +389,13 @@ fn write_json<T: serde::Serialize>(
         let mut existing: serde_json::Value = serde_json::from_str(&existing).map_err(|_| {
             AppError::new(
                 "settings_error",
-                format!("Stored {key} settings are invalid"),
+                format!("Nieprawidłowe ustawienia ({key})."),
             )
         })?;
         let existing_object = existing.as_object_mut().ok_or_else(|| {
             AppError::new(
                 "settings_error",
-                format!("Stored {key} settings must be a JSON object"),
+                format!("Nieprawidłowy format ustawień ({key})."),
             )
         })?;
         merge_json_objects(existing_object, value_object);
@@ -429,7 +403,7 @@ fn write_json<T: serde::Serialize>(
     }
 
     let json = serde_json::to_string(&value)
-        .map_err(|_| AppError::new("serialization_error", "Could not serialize settings"))?;
+        .map_err(|_| AppError::new("serialization_error", "Nie można zapisać ustawień."))?;
     transaction.execute("INSERT INTO settings (key, value_json) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json", [key, &json]).map_err(AppError::from)?;
     Ok(())
 }
@@ -456,7 +430,7 @@ pub(crate) fn read_limited(path: &Path) -> Result<Vec<u8>, AppError> {
     if size > MAX_LOGO_BYTES {
         return Err(validation_error(
             "logo",
-            "Logo file exceeds the 10 MiB limit",
+            "Plik logo przekracza limit 10 MiB.",
         ));
     }
     let mut bytes = Vec::with_capacity(usize::try_from(size).unwrap_or(0));
@@ -464,7 +438,7 @@ pub(crate) fn read_limited(path: &Path) -> Result<Vec<u8>, AppError> {
     if bytes.len() as u64 > MAX_LOGO_BYTES {
         return Err(validation_error(
             "logo",
-            "Logo file exceeds the 10 MiB limit",
+            "Plik logo przekracza limit 10 MiB.",
         ));
     }
     Ok(bytes)
@@ -473,40 +447,40 @@ pub(crate) fn read_limited(path: &Path) -> Result<Vec<u8>, AppError> {
 pub(crate) fn decode_logo(bytes: &[u8]) -> Result<(ImageFormat, (u32, u32)), AppError> {
     let reader = ImageReader::new(Cursor::new(bytes))
         .with_guessed_format()
-        .map_err(|_| validation_error("logo", "Logo must be a valid PNG or JPEG image"))?;
+        .map_err(|_| validation_error("logo", "Wybierz prawidłowy plik PNG lub JPEG."))?;
     let format = reader
         .format()
-        .ok_or_else(|| validation_error("logo", "Logo format could not be determined"))?;
+        .ok_or_else(|| validation_error("logo", "Nie można ustalić formatu logo."))?;
     if !matches!(format, ImageFormat::Png | ImageFormat::Jpeg) {
         return Err(validation_error(
             "logo",
-            "Only PNG and JPEG logos are supported",
+            "Wybierz logo w formacie PNG lub JPEG.",
         ));
     }
     let mut decoder = reader
         .into_decoder()
-        .map_err(|_| validation_error("logo", "Logo image could not be decoded"))?;
+        .map_err(|_| validation_error("logo", "Nie można odczytać obrazu logo."))?;
     let dimensions = decoder.dimensions();
     if u64::from(dimensions.0) * u64::from(dimensions.1) > MAX_LOGO_PIXELS {
         return Err(validation_error(
             "logo",
-            "Logo exceeds the 25-megapixel limit",
+            "Logo przekracza limit 25 megapikseli.",
         ));
     }
     let mut limits = Limits::default();
     limits.max_alloc = Some(IMAGE_DECODE_LIMIT);
     decoder
         .set_limits(limits)
-        .map_err(|_| validation_error("logo", "Logo exceeds the bounded decoding limit"))?;
+        .map_err(|_| validation_error("logo", "Odczyt logo przekracza limit pamięci."))?;
     let buffer_size = decoder.total_bytes();
     let mut buffer = vec![
         0;
         usize::try_from(buffer_size)
-            .map_err(|_| validation_error("logo", "Logo image is too large"))?
+            .map_err(|_| validation_error("logo", "Obraz logo jest zbyt duży."))?
     ];
     decoder
         .read_image(&mut buffer)
-        .map_err(|_| validation_error("logo", "Logo image could not be decoded"))?;
+        .map_err(|_| validation_error("logo", "Nie można odczytać obrazu logo."))?;
     Ok((format, dimensions))
 }
 
@@ -543,7 +517,7 @@ fn set_logo_reference(state: &DatabaseState, path: &Path) -> Result<Option<PathB
     state.with_connection(|connection| {
         let transaction = connection.transaction().map_err(AppError::from)?;
         let old_path: Option<String> = transaction.query_row("SELECT value_json FROM settings WHERE key = ?1", [COMPANY_LOGO_KEY], |row| row.get::<_, String>(0)).optional().map_err(AppError::from)?;
-        let encoded_path = serde_json::to_string(&path.file_name().and_then(|s|s.to_str()).ok_or_else(||validation_error("logo","Nieprawidłowa nazwa logo."))?).map_err(|_| AppError::new("serialization_error", "Could not serialize logo path"))?;
+        let encoded_path = serde_json::to_string(&path.file_name().and_then(|s|s.to_str()).ok_or_else(||validation_error("logo","Nieprawidłowa nazwa logo."))?).map_err(|_| AppError::new("serialization_error", "Nie można zapisać ścieżki logo."))?;
         transaction.execute("INSERT INTO settings (key, value_json) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json", [COMPANY_LOGO_KEY, &encoded_path]).map_err(AppError::from)?;
         transaction.commit().map_err(AppError::from)?;
         Ok(old_path.and_then(|value| serde_json::from_str::<PathBuf>(&value).ok()).map(|p|if p.is_absolute(){p}else{state.assets_dir().join(p)}))
@@ -600,9 +574,11 @@ mod tests {
             ..Default::default()
         };
         assert!(super::save_appearance_settings(&s, bad).is_err());
-        let mut good = crate::models::settings::DocumentDefaults::default();
-        good.issue_place = Some("Łańcut".into());
-        good.notes = Some("Dziękujemy".into());
+        let good = crate::models::settings::DocumentDefaults {
+            issue_place: Some("Łańcut".into()),
+            notes: Some("Dziękujemy".into()),
+            ..Default::default()
+        };
         super::save_document_defaults(&s, good.clone()).unwrap();
         assert_eq!(super::get_settings(&s).unwrap().document_defaults, good);
     }
@@ -625,7 +601,7 @@ mod tests {
         };
         {
             let state = DatabaseState::open(directory.path().to_path_buf()).unwrap();
-            super::save_settings(&state, &settings).unwrap();
+            super::save_company_settings(&state, settings.company.clone()).unwrap();
         }
         let reopened = DatabaseState::open(directory.path().to_path_buf()).unwrap();
         assert_eq!(super::get_settings(&reopened).unwrap(), settings);

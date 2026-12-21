@@ -41,16 +41,23 @@ fn wrap(s: &str, width: usize) -> Vec<String> {
 }
 struct Layout {
     pages: Vec<String>,
+    current: String,
     y: i32,
     accent: &'static str,
 }
 impl Layout {
     fn page(&mut self) {
-        self.pages.push(format!("<svg xmlns='http://www.w3.org/2000/svg' xmlns:xlink='http://www.w3.org/1999/xlink' width='800' height='1132' font-family='Consolas' fill='#222433'><rect width='800' height='1132' fill='white'/><rect x='48' y='42' width='704' height='5' fill='{}'/>",self.accent));
+        if !self.current.is_empty() {
+            self.pages.push(std::mem::take(&mut self.current));
+        }
+        self.current = format!(
+            "<svg xmlns='http://www.w3.org/2000/svg' xmlns:xlink='http://www.w3.org/1999/xlink' width='800' height='1132' font-family='Consolas' fill='#222433'><rect width='800' height='1132' fill='white'/><rect x='48' y='42' width='704' height='5' fill='{}'/>",
+            self.accent
+        );
         self.y = 78;
     }
     fn add(&mut self, s: String) {
-        self.pages.last_mut().unwrap().push_str(&s)
+        self.current.push_str(&s);
     }
     fn reserve(&mut self, h: i32) {
         if self.y + h > 1056 {
@@ -113,12 +120,13 @@ impl Layout {
         self.y += 13;
     }
 }
-fn layout(i: &Invoice) -> Vec<String> {
+fn layout(i: &Invoice) -> Result<Vec<String>, AppError> {
     let d = &i.data;
     let a = &i.appearance;
     let s = &i.seller;
     let mut p = Layout {
         pages: vec![],
+        current: String::new(),
         y: 0,
         accent: if a.template.as_deref() == Some("modern") {
             "#ff6f00"
@@ -127,17 +135,16 @@ fn layout(i: &Invoice) -> Vec<String> {
         },
     };
     p.page();
-    if let Some(logo) = i.logo.as_ref().filter(|_| a.show_logo != Some(false)) {
-        if (logo.starts_with("data:image/png;base64,")
+    if let Some(logo) = i.logo.as_ref().filter(|_| a.show_logo != Some(false))
+        && (logo.starts_with("data:image/png;base64,")
             || logo.starts_with("data:image/jpeg;base64,"))
-            && logo
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || ":;/+,=".contains(c))
-        {
-            p.add(format!(
-                "<image x='638' y='54' width='112' height='50' xlink:href='{logo}'/>"
-            ));
-        }
+        && logo
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || ":;/+,=".contains(c))
+    {
+        p.add(format!(
+            "<image x='638' y='54' width='112' height='50' xlink:href='{logo}'/>"
+        ));
     }
     for line in wrap(&format!("Faktura {}", i.number), 40) {
         p.reserve(32);
@@ -213,9 +220,10 @@ fn layout(i: &Invoice) -> Vec<String> {
             format!("{}%", tax.trim_end_matches('%').trim())
         };
         let t = rates.entry(rate.clone()).or_insert((0i64, 0i64, 0i64));
-        t.0 += r.amounts.net;
-        t.1 += r.amounts.vat;
-        t.2 += r.amounts.gross;
+        let overflow = || invalid("Nieprawidłowe sumy w zapisanym dokumencie.");
+        t.0 = t.0.checked_add(r.amounts.net).ok_or_else(overflow)?;
+        t.1 = t.1.checked_add(r.amounts.vat).ok_or_else(overflow)?;
+        t.2 = t.2.checked_add(r.amounts.gross).ok_or_else(overflow)?;
         p.item([
             format!("{}. {}", index + 1, l.name),
             format!("{} {}", l.quantity, l.unit),
@@ -277,6 +285,7 @@ fn layout(i: &Invoice) -> Vec<String> {
         p.y += 16;
         p.paragraph(footer, false)
     }
+    p.pages.push(p.current);
     let count = p.pages.len();
     for (idx, page) in p.pages.iter_mut().enumerate() {
         page.push_str(&text(
@@ -297,7 +306,7 @@ fn layout(i: &Invoice) -> Vec<String> {
         ));
         page.push_str("</svg>");
     }
-    p.pages
+    Ok(p.pages)
 }
 
 pub struct Document {
@@ -315,7 +324,7 @@ impl Document {
                 .load_font_file(fonts.join(file))
                 .map_err(|_| invalid("Brak czcionki Consolas."))?
         }
-        let pages = layout(invoice)
+        let pages = layout(invoice)?
             .iter()
             .map(|svg| {
                 usvg::Tree::from_str(svg, &opt).map_err(|_| invalid("Błąd układu dokumentu."))
@@ -331,6 +340,9 @@ impl Document {
             .pages
             .get(index)
             .ok_or_else(|| invalid("Brak strony."))?;
+        if !(1..=4).contains(&scale) {
+            return Err(invalid("Nieobsługiwana skala podglądu."));
+        }
         let mut pix = tiny_skia::Pixmap::new(800 * scale, 1132 * scale)
             .ok_or_else(|| invalid("Brak pamięci."))?;
         resvg::render(
@@ -362,7 +374,10 @@ impl Document {
                 .parent(tree)
                 .media_box(Rect::new(0., 0., 595., 842.))
                 .contents(stream);
-            target.resources().x_objects().pair(name, map[&x]);
+            let reference = map
+                .get(&x)
+                .ok_or_else(|| invalid("Brak zawartości strony PDF."))?;
+            target.resources().x_objects().pair(name, *reference);
             target.finish();
             let mut content = Content::new();
             content

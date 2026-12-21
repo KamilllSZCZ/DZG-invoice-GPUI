@@ -143,6 +143,18 @@ impl Editor {
         self.lines.push(Position::new(line, w, cx));
         self.scroll.scroll_to_bottom();
     }
+    fn remove_line(&mut self, index: usize, id: EntityId) -> bool {
+        if self
+            .lines
+            .get(index)
+            .is_some_and(|line| line.fields[0].entity_id() == id)
+        {
+            self.lines.remove(index);
+            return true;
+        }
+        false
+    }
+
     pub fn summary(&self, cx: &App) -> Div {
         let lines = self
             .lines
@@ -173,12 +185,20 @@ impl Editor {
 }
 impl Workspace {
     fn pick(&self, dir: Directory, label: &'static str, cx: &Context<Self>) -> Stateful<Div> {
-        button(label, label, false).on_click(cx.listener(move |v, _, _, cx| {
-            match directories::list(&v.db, dir, "") {
-                Ok(rows) => v.editor.as_mut().unwrap().picker = Some(rows),
-                Err(e) => v.fail(e),
+        button(label, label, false).on_click(cx.listener(move |v, _, w, cx| {
+            if v.editor.as_ref().is_none_or(Editor::picking) {
+                return;
             }
-            cx.notify()
+            v.operation(
+                w,
+                cx,
+                move |db| directories::list(db, dir, ""),
+                |v, rows, _, _| {
+                    if let Some(editor) = &mut v.editor {
+                        editor.picker = Some(rows);
+                    }
+                },
+            );
         }))
     }
     pub(super) fn invoice_panel(&self, mut p: Stateful<Div>, cx: &Context<Self>) -> Stateful<Div> {
@@ -187,7 +207,9 @@ impl Workspace {
             p = p.child(
                 button("close-picker", "Wróć do formularza", false).on_click(cx.listener(
                     |v, _, _, cx| {
-                        v.editor.as_mut().unwrap().picker = None;
+                        if let Some(ed) = &mut v.editor {
+                            ed.picker = None;
+                        }
                         cx.notify()
                     },
                 )),
@@ -209,8 +231,13 @@ impl Workspace {
                 p = p.child(row().child(div().flex_1().child(info)).child(
                     button(("pick", i), "Wybierz", false).on_click(cx.listener(
                         move |v, _, w, cx| {
-                            let ed = v.editor.as_mut().unwrap();
-                            let (id, item) = ed.picker.take().unwrap().swap_remove(i);
+                            let Some(ed) = v.editor.as_mut() else { return };
+                            let Some((id, item)) =
+                                ed.picker.as_ref().and_then(|items| items.get(i)).cloned()
+                            else {
+                                return;
+                            };
+                            ed.picker = None;
                             match item {
                                 Entry::Customer(c) => {
                                     ed.customer = Some(id);
@@ -285,7 +312,8 @@ impl Workspace {
                     .child(
                         button("add-line", "Dodaj pozycję", false).on_click(cx.listener(
                             |v, _, w, cx| {
-                                v.editor.as_mut().unwrap().add_line(
+                                let Some(ed) = v.editor.as_mut() else { return };
+                                ed.add_line(
                                     Line {
                                         quantity: "1".into(),
                                         ..Default::default()
@@ -300,6 +328,7 @@ impl Workspace {
             );
         for (i, l) in ed.lines.iter().enumerate() {
             let [name, unit, qty, price, tax] = &l.fields;
+            let line_id = name.entity_id();
             let gross = calculate(&l.data(cx))
                 .map(|r| format!("Brutto   {}", display_price(r.amounts.gross)))
                 .unwrap_or_default();
@@ -318,8 +347,11 @@ impl Workspace {
                             .child(gross)
                             .child(button(("remove-line", i), "Usuń", false).on_click(
                                 cx.listener(move |v, _, _, cx| {
-                                    v.editor.as_mut().unwrap().lines.remove(i);
-                                    v.changed(cx)
+                                    if let Some(ed) = &mut v.editor
+                                        && ed.remove_line(i, line_id)
+                                    {
+                                        v.changed(cx)
+                                    }
                                 }),
                             )),
                     )
@@ -341,8 +373,15 @@ pub(super) fn exercise_focused_dialog(view: &Entity<Workspace>, w: &mut Window, 
     view.update(cx, |v, cx| {
         v.navigate(Page::Invoice, w, cx);
         let ed = v.editor.as_mut().unwrap();
-        for _ in 0..6 {
+        for _ in 0..7 {
             ed.add_line(Line::default(), w, cx);
+        }
+        let first = ed.lines[0].fields[0].entity_id();
+        assert!(ed.remove_line(0, first));
+        assert!(!ed.remove_line(0, first));
+        assert_eq!(ed.lines.len(), 6);
+        for f in ed.fields.iter().chain(ed.lines[0].fields.iter()) {
+            exercise_input!(f, w, cx);
         }
     });
     w.refresh();
@@ -386,12 +425,18 @@ pub(super) fn exercise_focused_dialog(view: &Entity<Workspace>, w: &mut Window, 
                     "Niezapisany tekst"
                 );
                 assert_eq!(v.editor.as_ref().unwrap().scroll.offset(), offset);
-                field.update(cx, |state, cx| state.focus(w, cx));
+                assert!(field.read(cx).focus_handle(cx).is_focused(w));
                 RENDERED.store(true, std::sync::atomic::Ordering::SeqCst);
-                cx.quit();
+                // Let Windows release the accessibility tree before the test thread exits.
+                // The normal on_window_closed handler quits after the last window closes.
+                w.blur(cx);
+                w.remove_window();
             },
         );
         assert!(v.dialog_open);
+        assert!(!v.request_close(w, cx));
+        v.navigate(Page::Home, w, cx);
+        assert!(v.form.page == Page::Invoice);
         v.dialog(
             w,
             cx,

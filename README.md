@@ -6,7 +6,7 @@
 </p>
 
 <p align="center">
-  <code>Wydanie testowe 0.2.2</code> &nbsp; <code>Windows x64</code> &nbsp; <code>Rust + GPUI</code> &nbsp; <code>SQLite</code>
+  <code>Wydanie testowe 0.3.0</code> &nbsp; <code>Windows x64</code> &nbsp; <code>Rust + GPUI</code> &nbsp; <code>SQLite</code>
 </p>
 
 <p align="center">
@@ -33,13 +33,13 @@ Jeśli masz gotowe wydanie, wybierz jeden z dwóch plików w lokalnym katalogu `
 
 | Wariant | Plik | Sposób uruchomienia |
 | --- | --- | --- |
-| **Instalator MSI** | `DualZoneGarage-0.2.2-x64.msi` | Zainstaluj program na swoim koncie Windows i otwórz go z menu Start. |
+| **Instalator MSI** | `DualZoneGarage-0.3.0-x64.msi` | Zainstaluj program na swoim koncie Windows i otwórz go z menu Start. |
 | **Bez instalacji** | `dualzone-garage.exe` | Uruchom plik bezpośrednio. |
 
 Pakiet testowy nie jest podpisany cyfrowo.
 
 > [!IMPORTANT]
-> Oba warianty korzystają z tego samego profilu. Przed pierwszym uruchomieniem na istniejącej bazie zamknij program i [skopiuj cały profil](#dane-i-kopie-zapasowe). Starsze wersje aplikacji nie otworzą bazy po migracji.
+> Oba warianty korzystają z tego samego profilu. Przed pierwszym uruchomieniem na istniejącej bazie zamknij program i [skopiuj cały profil](#dane-i-kopie-zapasowe). Wersje 0.2.2 i 0.3.0 korzystają ze schematu 4. Wersje obsługujące wyłącznie wcześniejsze schematy nie otworzą tej bazy.
 
 ## Pierwsza faktura
 
@@ -83,6 +83,10 @@ Aplikacja przechowuje profil lokalnie. Aby go otworzyć, wklej poniższą ście�
 
 Migracja 3 dodaje kartoteki, a migracja 4 wprowadza dokumenty i ochronę wystawionych faktur przed edycją. Nie uruchamiaj dwóch wersji programu na tym samym profilu.
 
+### Lokalny dziennik błędów
+
+W razie błędu program może utworzyć plik `errors.log` w katalogu profilu. Wpis zawiera czas w sekundach od początku epoki Unix, wersję aplikacji i kategorię zdarzenia. Program nie zapisuje w tym pliku treści komunikatów, ścieżek, danych klientów ani faktur. Po osiągnięciu 512 KiB przestaje dopisywać kolejne wpisy. Dziennik pozostaje poza kopią ZIP.
+
 ## Ograniczenia wydania testowego
 
 - **Zakres funkcji.** Aplikacja nie obsługuje korekt, KSeF ani wysyłki faktur. Status VAT firmy i oznaczenia podatku podaje użytkownik.
@@ -109,9 +113,12 @@ Pierwsza kompilacja pobiera zależności. Gdy są już dostępne lokalnie, może
 
 ```powershell
 cargo fmt --check
+cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
 cargo build --locked
 ```
+
+[Konfiguracja GitHub Actions](.github/workflows/ci.yml) obejmuje również sprawdzenie kodu aplikacji pod kątem `unwrap()`, `expect()` i `panic!` oraz audyt RustSec. Lokalnie audyt można wykonać poleceniem `cargo audit --file Cargo.lock` po zainstalowaniu narzędzia `cargo-audit`. Pobranie aktualnej bazy zgłoszeń wymaga internetu.
 
 [Testy integracyjne](tests/invoice_flow.rs) obejmują m.in. wycofywanie transakcji, współbieżność, kopie zapasowe i PDF. Dwa dodatkowe testy wymagają pulpitu Windows i korzystają z osobnych profili tymczasowych.
 
@@ -122,7 +129,7 @@ cargo build --locked
 cargo test --locked --bin dualzone-garage renders_all_pages -- --ignored --nocapture
 ```
 
-Test sprawdza renderowanie ekranów, zapis szkicu, anulowanie, wystawienie z testowym potwierdzeniem oraz podgląd.
+Test sprawdza 13 widoków, wpisywanie tekstu i zmianę fokusu, szybką nawigację, ponowne kliknięcia, próbę zamknięcia podczas operacji oraz zapis szkicu, anulowanie, wystawienie z testowym potwierdzeniem i podgląd.
 
 </details>
 
@@ -161,5 +168,6 @@ WiX zgłasza ostrzeżenie `ICE91` związane z instalacją w profilu użytkownika
 
 ### Dokumentacja projektu
 
+- [Historia zmian](CHANGELOG.md) zawiera opis wydań i zasady wersjonowania.
 - [Plan projektu](PROJECT_PLAN.md) opisuje zakres aplikacji, strukturę kodu i etapy prac.
 - [Archiwum Tauri 0.1.0](archive/tauri-0.1.0.zip) zawiera poprzedni kod i dokumentację. Możesz je pominąć przy kompilacji.

@@ -130,7 +130,7 @@ pub fn save_numbering_settings(
     state.with_connection(|c| {let tx=c.transaction()?;
         let (previous,period)=read_series(&tx,&input.document_type)?;
         let period=if previous.reset_policy==input.reset_policy && previous.next_counter==input.next_counter {period} else {None};
-        let policy=serde_json::to_value(input.reset_policy.unwrap_or(NumberResetPolicy::Never)).unwrap();
+        let policy=input.reset_policy.unwrap_or(NumberResetPolicy::Never);
         tx.execute("INSERT INTO numbering_series (document_type,prefix,format,reset_policy,next_counter,counter_period) VALUES (?1,?2,?3,?4,?5,?6) ON CONFLICT(document_type) DO UPDATE SET prefix=excluded.prefix,format=excluded.format,reset_policy=excluded.reset_policy,next_counter=excluded.next_counter,counter_period=excluded.counter_period",
             rusqlite::params![input.document_type.as_str(),input.prefix,input.format,policy.as_str(),input.next_counter as i64,period])?;
         tx.commit()?;Ok(input)
@@ -203,7 +203,7 @@ pub fn allocate_number_in_transaction(
         "INSERT INTO issued_numbers(document_type,formatted_number) VALUES (?1,?2)",
         rusqlite::params![key.as_str(), n.formatted_number],
     )?;
-    let policy = serde_json::to_value(s.reset_policy.unwrap_or(NumberResetPolicy::Never)).unwrap();
+    let policy = s.reset_policy.unwrap_or(NumberResetPolicy::Never);
     tx.execute("INSERT INTO numbering_series(document_type,prefix,format,reset_policy,counter_period,next_counter) VALUES (?1,?2,?3,?4,?5,?6) ON CONFLICT(document_type) DO UPDATE SET counter_period=excluded.counter_period,next_counter=excluded.next_counter",
         rusqlite::params![key.as_str(),s.prefix,s.format,policy.as_str(),n.period_key,(n.counter+1) as i64])?;
     Ok(n)

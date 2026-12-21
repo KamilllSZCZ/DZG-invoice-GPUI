@@ -149,7 +149,7 @@ fn summary(path: &Path, m: &Manifest, size: u64, fingerprint: String) -> BackupS
 }
 pub fn get_data_location(state: &DatabaseState) -> DataLocation {
     DataLocation {
-        app_data_dir: state.data_dir().parent().unwrap().into(),
+        app_data_dir: state.profile_dir().into(),
         database_path: state.data_dir().join("app.sqlite"),
         assets_dir: state.assets_dir().into(),
     }
@@ -192,7 +192,10 @@ fn normalized_logo(
         if p != Path::new(name) {
             connection.execute(
                 "UPDATE settings SET value_json=?1 WHERE key='company_logo_path'",
-                [serde_json::to_string(name).unwrap()],
+                [
+                    serde_json::to_string(name)
+                        .map_err(|_| invalid("Nieprawidłowa nazwa logo."))?,
+                ],
             )?;
         }
     }
@@ -222,15 +225,12 @@ fn create_locked(
     {
         return Err(invalid("Kopia musi mieć rozszerzenie .zip."));
     }
-    let parent = fs::canonicalize(
-        destination
-            .parent()
-            .ok_or_else(|| invalid("Wybierz katalog kopii."))?,
-    )?;
-    if parent.starts_with(fs::canonicalize(state.data_dir())?) {
+    let parent = destination
+        .parent()
+        .ok_or_else(|| invalid("Wybierz katalog kopii."))?;
+    if fs::canonicalize(parent)?.starts_with(fs::canonicalize(state.data_dir())?) {
         return Err(invalid("Zapisz kopię poza aktywnym katalogiem danych."));
     }
-    let parent = destination.parent().unwrap();
     let stage = tempfile::tempdir()?;
     let database = stage.path().join("database.sqlite");
     let mut target = Connection::open(&database)?;
@@ -337,8 +337,8 @@ pub fn create_backup(
 ) -> Result<BackupSummary, AppError> {
     state.with_assets(|| state.with_connection(|c| create_locked(state, c, &destination)))
 }
-// ZIP 4 builds a filename map and hides duplicate physical entries. Bound and
-// validate the raw ZIP32 directory BEFORE asking it to allocate that map.
+// Validate the physical directory before the ZIP library builds its filename map.
+// Names in that map alone cannot rule out duplicate entries.
 fn preflight_zip(file: &mut fs::File, size: u64) -> Result<(), AppError> {
     if size < 22 {
         return Err(invalid("Niepełny nagłówek ZIP."));
@@ -356,7 +356,7 @@ fn preflight_zip(file: &mut fs::File, size: u64) -> Result<(), AppError> {
         .ok_or_else(|| invalid("Brak katalogu końcowego ZIP."))?;
     let end = &tail[position..];
     let word = |i| u16::from_le_bytes([end[i], end[i + 1]]);
-    let dword = |i| u32::from_le_bytes(end[i..i + 4].try_into().unwrap()) as u64;
+    let dword = |i| u64::from(word(i)) | (u64::from(word(i + 2)) << 16);
     let count = word(10) as usize;
     let directory_size = dword(12);
     let directory_start = dword(16);
@@ -382,7 +382,7 @@ fn preflight_zip(file: &mut fs::File, size: u64) -> Result<(), AppError> {
             return Err(invalid("Uszkodzony katalog ZIP."));
         }
         let w = |i| u16::from_le_bytes([header[i], header[i + 1]]);
-        let dw = |i| u32::from_le_bytes(header[i..i + 4].try_into().unwrap()) as u64;
+        let dw = |i| u64::from(w(i)) | (u64::from(w(i + 2)) << 16);
         let name_len = w(28) as usize;
         let extra = w(30) as u64;
         let comment = w(32) as u64;
@@ -458,7 +458,11 @@ fn validate_archive(source: &Path) -> Result<ValidatedBackup, AppError> {
     let fingerprint = checksum_handle(&mut file)?;
     let mut archive = zip::ZipArchive::new(file).map_err(zip_error)?;
     validate_limits(archive_size, 0, 0, archive.len(), 0, 0)?;
-    let names: Vec<_> = archive.file_names().map(str::to_owned).collect();
+    let names: Vec<_> = archive
+        .file_names()
+        .map(|name| name.map(|n| n.into_owned()))
+        .collect::<Result<_, _>>()
+        .map_err(zip_error)?;
     validate_entry_names(names.iter().map(String::as_str))?;
     if !names.iter().any(|n| n == "manifest.json") || !names.iter().any(|n| n == "database.sqlite")
     {
@@ -490,7 +494,7 @@ fn validate_archive(source: &Path) -> Result<ValidatedBackup, AppError> {
             entry.size(),
             entry.compressed_size(),
         )?;
-        let name = entry.name().to_owned();
+        let name = entry.name().map_err(zip_error)?.into_owned();
         if name == "manifest.json" {
             if entry.size() > MAX_MANIFEST {
                 return Err(invalid("Manifest kopii jest zbyt duży."));
@@ -642,11 +646,11 @@ fn swap_data(
             "Pozostał katalog odzyskiwania z poprzedniej operacji. Nie zmieniono danych.",
         ));
     }
-    if let Some(c) = connection.take() {
-        if let Err((c, e)) = c.close() {
-            *connection = Some(c);
-            return Err(e.into());
-        }
+    if let Some(c) = connection.take()
+        && let Err((c, e)) = c.close()
+    {
+        *connection = Some(c);
+        return Err(e.into());
     }
     if let Err(e) = fs::rename(state.data_dir(), &rollback) {
         *connection = Some(state.reopen()?);
@@ -708,7 +712,7 @@ fn restore_locked(
         ));
     }
     // Copy to the app-data volume before any live-data mutation; directory renames stay atomic.
-    let stage = tempfile::tempdir_in(state.data_dir().parent().unwrap())?;
+    let stage = tempfile::tempdir_in(state.profile_dir())?;
     let data = stage.path().join("data");
     fs::create_dir_all(&data)?;
     fs::copy(
@@ -786,7 +790,7 @@ mod tests {
         (0..z.len())
             .map(|i| {
                 let mut f = z.by_index(i).unwrap();
-                let name = f.name().to_owned();
+                let name = f.name().unwrap().into_owned();
                 let mut b = Vec::new();
                 f.read_to_end(&mut b).unwrap();
                 (name, b)
