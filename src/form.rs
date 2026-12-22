@@ -5,7 +5,7 @@ use dualzone_garage_lib::{
     services::{numbering, settings},
 };
 use gpui_kit::{
-    component::input::{Input, InputState, Textarea, TextareaState},
+    component::input::{InputState, Textarea, TextareaState},
     *,
 };
 
@@ -297,9 +297,19 @@ impl Form {
         assert!(!self.dirty(cx));
     }
 
-    pub fn input(&self, i: usize) -> Option<AnyElement> {
+    pub fn input(&self, i: usize, cx: &App) -> Option<AnyElement> {
         match self.controls.get(i)? {
-            Control::Line(e) => Some(Input::new(e).into_any_element()),
+            Control::Line(e) => {
+                use crate::ui::controls::{Numeric, text_input};
+                let &(key, label) = self.page.fields().get(i)?;
+                let kind = match key {
+                    "price" => Some(Numeric::Price),
+                    "next_counter" => Some(Numeric::Counter),
+                    "payment_term_days" => Some(Numeric::Days),
+                    _ => None,
+                };
+                Some(text_input(e, label, kind, cx).into_any_element())
+            }
             Control::Multi(e) => Some(Textarea::new(e).into_any_element()),
             _ => None,
         }

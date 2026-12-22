@@ -32,7 +32,7 @@ fn overflow() -> AppError {
 fn round(n: i128, d: i128) -> Result<i64, AppError> {
     i64::try_from((n + d / 2) / d).map_err(|_| overflow())
 }
-fn quantity(s: &str) -> Result<i64, AppError> {
+pub fn quantity(s: &str) -> Result<i64, AppError> {
     let err = || invalid("Ilość musi być dodatnia i mieć najwyżej trzy miejsca po przecinku.");
     let (a, b) = match s.trim().split_once([',', '.']) {
         Some((a, b)) if (1..=3).contains(&b.len()) => (a, b),

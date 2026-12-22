@@ -1,5 +1,26 @@
 # Dual Zone Garage — historia zmian
 
+## 0.4.0 — wspólne komponenty GPUI — 22 grudnia 2026
+
+Wydanie testowe dla Windows x64. Schemat SQLite pozostaje w wersji 4.
+
+### Wygląd i nawigacja
+
+- Wspólne kolory, typografia, odstępy i stany kontrolek w motywie ciemnym, jasnym i systemowym. Zmiana wyglądu Windows odświeża motyw systemowy.
+- Zwijane menu z ikonami SVG, górny pasek ze skrótami, karty pulpitu i nowy pasek tytułu z przyciskami Windows.
+- Wspólna ikona aplikacji w oknie, pliku EXE i instalatorze MSI.
+
+### Formularze i listy
+
+- Kalendarz po polsku, ręczna edycja dat, podpowiedzi przy błędnych liczbach i listy wyboru w ustawieniach.
+- Wybór kontrahenta lub pozycji katalogowej w oknie nad formularzem. Potwierdzenia wystawienia i odrzucenia zmian nadal korzystają z okien Windows.
+- Zakładki historii, oznaczenia statusów, wyszukiwanie klawiszem Enter i stronicowanie po 10 wyników w historii i kartotekach.
+- Stany ładowania i pustej listy oraz zamykane powiadomienia o wyniku operacji.
+
+### Weryfikacja
+
+Dodano testy kontrastu, kalendarza, pól liczbowych i stronicowania. Test pulpitu Windows obejmuje obie gęstości i trzy motywy. Szczegóły zawiera [plan projektu](PROJECT_PLAN.md#testy-i-wyniki).
+
 ## 0.3.0 — stabilizacja GPUI — 21 grudnia 2026
 
 Wydanie testowe dla Windows x64. Schemat SQLite pozostaje w wersji 4. Przed aktualizacją zamknij program i skopiuj [profil użytkownika](README.md#dane-i-kopie-zapasowe).

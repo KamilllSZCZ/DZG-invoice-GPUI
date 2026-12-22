@@ -6,7 +6,7 @@
 </p>
 
 <p align="center">
-  <code>Wydanie testowe 0.3.0</code> &nbsp; <code>Windows x64</code> &nbsp; <code>Rust + GPUI</code> &nbsp; <code>SQLite</code>
+  <code>Wydanie testowe 0.4.0</code> &nbsp; <code>Windows x64</code> &nbsp; <code>Rust + GPUI</code> &nbsp; <code>SQLite</code>
 </p>
 
 <p align="center">
@@ -33,19 +33,27 @@ Jeśli masz gotowe wydanie, wybierz jeden z dwóch plików w lokalnym katalogu `
 
 | Wariant | Plik | Sposób uruchomienia |
 | --- | --- | --- |
-| **Instalator MSI** | `DualZoneGarage-0.3.0-x64.msi` | Zainstaluj program na swoim koncie Windows i otwórz go z menu Start. |
+| **Instalator MSI** | `DualZoneGarage-0.4.0-x64.msi` | Zainstaluj program na swoim koncie Windows i otwórz go z menu Start. |
 | **Bez instalacji** | `dualzone-garage.exe` | Uruchom plik bezpośrednio. |
 
 Pakiet testowy nie jest podpisany cyfrowo.
 
 > [!IMPORTANT]
-> Oba warianty korzystają z tego samego profilu. Przed pierwszym uruchomieniem na istniejącej bazie zamknij program i [skopiuj cały profil](#dane-i-kopie-zapasowe). Wersje 0.2.2 i 0.3.0 korzystają ze schematu 4. Wersje obsługujące wyłącznie wcześniejsze schematy nie otworzą tej bazy.
+> Oba warianty korzystają z tego samego profilu. Przed pierwszym uruchomieniem na istniejącej bazie zamknij program i [skopiuj cały profil](#dane-i-kopie-zapasowe). Wersje 0.2.2, 0.3.0 i 0.4.0 korzystają ze schematu 4. Wersje obsługujące wyłącznie wcześniejsze schematy nie otworzą tej bazy.
+
+## Praca z interfejsem
+
+- **Nawigacja** — przycisk obok tytułu zwija i rozwija menu. W wąskim oknie aplikacja sama pozostawia ikony z podpowiedziami. Menu **…** otwiera skróty do danych firmy, preferencji i kopii zapasowych.
+- **Wygląd** — w **Preferencjach** wybierz motyw ciemny, jasny lub systemowy oraz odstępy komfortowe lub kompaktowe. Kliknij **Zapisz zmiany**.
+- **Daty i liczby** — wpisz datę w formacie `RRRR-MM-DD` lub użyj kalendarza obok pola. W kwotach i ilościach możesz użyć przecinka lub kropki. Po najechaniu na ikonę błędu zobaczysz wskazówkę.
+- **Wyszukiwanie** — w historii i kartotekach użyj przycisku **Szukaj** albo klawisza Enter. Listy mają po 10 wyników na stronie. W historii zakładki oddzielają szkice od wystawionych faktur.
+- **Powiadomienia** — potwierdzenia znikają po kilku sekundach. Komunikat błędu możesz zamknąć przyciskiem **×**.
 
 ## Pierwsza faktura
 
 1. **Skonfiguruj firmę.** Uzupełnij dane sprzedawcy. Sprawdź format numeru faktury i kolejny numer w liczniku.
 2. **Wybierz nabywcę.** Na pulpicie kliknij **Nowa faktura**. Wpisz dane nabywcy lub wybierz go z kartoteki. Jeśli wracasz do szkicu, sprawdź zapisane w nim dane.
-3. **Uzupełnij szczegóły.** Podaj daty w formacie `RRRR-MM-DD`, metodę płatności, trzyliterowy kod waluty i status VAT sprzedawcy. Wartości domyślne dotyczą nowych formularzy.
+3. **Uzupełnij szczegóły.** Wybierz lub wpisz daty, podaj metodę płatności, trzyliterowy kod waluty i status VAT sprzedawcy. Wartości domyślne dotyczą nowych formularzy.
 4. **Dodaj pozycje.** Wpisz je ręcznie lub wybierz z katalogu. Sprawdź ceny netto, ilości i oznaczenia VAT, szczególnie w przypadku pozycji ze starszego katalogu.
 5. **Zapisz lub wystaw.** Wybierz **Zapisz szkic**, aby wrócić do dokumentu bez przydzielania numeru. Gdy sprawdzisz wszystkie dane, wybierz **Wystaw fakturę** i potwierdź.
 6. **Zapisz PDF lub wydrukuj dokument.** W sekcji **Historia i szkice** wyszukaj fragment numeru lub nazwy nabywcy. Możesz zawęzić wyniki do zakresu dat wystawienia, włącznie z obiema datami granicznymi. Wybierz **Podgląd**, aby zapisać PDF lub wydrukować wszystkie strony.
@@ -129,7 +137,9 @@ cargo build --locked
 cargo test --locked --bin dualzone-garage renders_all_pages -- --ignored --nocapture
 ```
 
-Test sprawdza 13 widoków, wpisywanie tekstu i zmianę fokusu, szybką nawigację, ponowne kliknięcia, próbę zamknięcia podczas operacji oraz zapis szkicu, anulowanie, wystawienie z testowym potwierdzeniem i podgląd.
+Test sprawdza 13 widoków w trzech motywach i obu gęstościach, wpisywanie tekstu i zmianę fokusu, szybką nawigację, ponowne kliknięcia, próbę zamknięcia podczas operacji oraz zapis szkicu, anulowanie, wystawienie z testowym potwierdzeniem i podgląd.
+
+Zmienna `DZ_TEST_SCALE` w teście ustawia rozmiar okna odpowiadający przestrzeni dostępnej na ekranie Full HD. Przyjmuje procent od `100` do `200` lub `minimum` dla okna 680 × 440. Test nie zmienia ustawień DPI Windows.
 
 </details>
 

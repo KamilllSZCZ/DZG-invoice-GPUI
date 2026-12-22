@@ -6,7 +6,7 @@ use dualzone_garage_lib::{
         directories::{self, Directory, Entry, display_price},
     },
 };
-use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::component::input::InputState;
 
 type Field = Entity<InputState>;
 fn input(value: String, w: &mut Window, cx: &mut Context<Workspace>) -> Field {
@@ -22,15 +22,17 @@ fn input(value: String, w: &mut Window, cx: &mut Context<Workspace>) -> Field {
 fn value(f: &Field, cx: &App) -> String {
     f.read(cx).value().to_string()
 }
-fn field(label: &'static str, f: &Field) -> Div {
+fn field(label: &'static str, f: &Field, kind: Option<Numeric>, cx: &App) -> Div {
+    labelled(label, cx).child(text_input(f, label, kind, cx))
+}
+fn labelled(label: &'static str, cx: &App) -> Div {
     div()
         .flex()
         .flex_col()
         .flex_1()
         .min_w_0()
         .gap_1()
-        .child(div().text_xs().child(label))
-        .child(Input::new(f))
+        .child(caption(Theme::global(cx)).child(label))
 }
 fn row() -> Div {
     div().flex().flex_none().gap_3().items_center()
@@ -61,7 +63,6 @@ pub(super) struct Editor {
     customer: Option<i64>,
     fields: [Field; 13],
     lines: Vec<Position>,
-    picker: Option<Vec<(i64, Entry)>>,
     scroll: ScrollHandle,
 }
 impl Editor {
@@ -93,7 +94,6 @@ impl Editor {
                 .into_iter()
                 .map(|l| Position::new(l, w, cx))
                 .collect(),
-            picker: None,
             scroll: ScrollHandle::new(),
         }
     }
@@ -135,9 +135,6 @@ impl Editor {
     }
     pub fn dirty(&self, cx: &App) -> bool {
         self.data(cx) != self.original
-    }
-    pub fn picking(&self) -> bool {
-        self.picker.is_some()
     }
     fn add_line(&mut self, line: Line, w: &mut Window, cx: &mut Context<Workspace>) {
         self.lines.push(Position::new(line, w, cx));
@@ -184,130 +181,177 @@ impl Editor {
     }
 }
 impl Workspace {
-    fn pick(&self, dir: Directory, label: &'static str, cx: &Context<Self>) -> Stateful<Div> {
+    fn pick(&self, dir: Directory, label: &'static str, cx: &Context<Self>) -> Button {
         button(label, label, false).on_click(cx.listener(move |v, _, w, cx| {
-            if v.editor.as_ref().is_none_or(Editor::picking) {
+            if v.editor.is_none() || w.has_active_dialog(cx) {
                 return;
             }
             v.operation(
                 w,
                 cx,
                 move |db| directories::list(db, dir, ""),
-                |v, rows, _, _| {
-                    if let Some(editor) = &mut v.editor {
-                        editor.picker = Some(rows);
-                    }
-                },
+                move |v, rows, w, cx| v.open_picker(dir, rows, w, cx),
             );
         }))
     }
-    pub(super) fn invoice_panel(&self, mut p: Stateful<Div>, cx: &Context<Self>) -> Stateful<Div> {
-        let Some(ed) = &self.editor else { return p };
-        if let Some(items) = &ed.picker {
-            p = p.child(
-                button("close-picker", "Wróć do formularza", false).on_click(cx.listener(
-                    |v, _, _, cx| {
-                        if let Some(ed) = &mut v.editor {
-                            ed.picker = None;
-                        }
-                        cx.notify()
-                    },
-                )),
-            );
+    fn open_picker(
+        &self,
+        dir: Directory,
+        rows: Vec<(i64, Entry)>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(editor) = &self.editor else { return };
+        let editor_id = editor.fields[5].entity_id();
+        let title = match dir {
+            Directory::Customers => "Wybierz kontrahenta",
+            Directory::Catalog => "Wybierz usługę lub produkt",
+        };
+        let view = cx.weak_entity();
+        let items = std::rc::Rc::new(rows);
+        w.open_dialog(cx, move |dialog, w, cx| {
+            let t = Theme::global(cx);
+            let mut list = div()
+                .id("picker-list")
+                .overflow_y_scroll()
+                .max_h(w.viewport_size().height * 0.52)
+                .flex()
+                .flex_col()
+                .text_size(px(BODY));
             if items.is_empty() {
-                return p.child("Kartoteka jest pusta. Możesz wpisać dane ręcznie.");
+                list = list.child(empty(
+                    t,
+                    Glyph::BookUser,
+                    "Kartoteka jest pusta",
+                    "Możesz wpisać dane ręcznie.",
+                ));
             }
             for (i, (_, item)) in items.iter().enumerate() {
-                let info = match item {
-                    Entry::Customer(c) => format!("{}   {}   {}", c.name, c.tax_id, c.address),
+                let detail = match item {
+                    Entry::Customer(c) => format!("{}   {}", c.tax_id, c.address),
                     Entry::Item(a) => format!(
-                        "{}   {} / {}   {}",
-                        a.name,
+                        "{} / {}   •   {}",
                         display_price(a.price_grosz),
                         a.unit,
                         a.tax_label
                     ),
                 };
-                p = p.child(row().child(div().flex_1().child(info)).child(
-                    button(("pick", i), "Wybierz", false).on_click(cx.listener(
-                        move |v, _, w, cx| {
-                            let Some(ed) = v.editor.as_mut() else { return };
-                            let Some((id, item)) =
-                                ed.picker.as_ref().and_then(|items| items.get(i)).cloned()
-                            else {
-                                return;
-                            };
-                            ed.picker = None;
-                            match item {
-                                Entry::Customer(c) => {
-                                    ed.customer = Some(id);
-                                    for (index, s) in
-                                        [c.name, c.address, c.tax_id, c.email, c.phone]
-                                            .into_iter()
-                                            .enumerate()
-                                    {
-                                        ed.fields[index] = input(s, w, cx)
-                                    }
+                let view = view.clone();
+                let items = items.clone();
+                list = list.child(
+                    table_row(t)
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .child(
+                                    div()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .child(item.name().to_owned()),
+                                )
+                                .child(caption(t).child(detail)),
+                        )
+                        .child(
+                            button(("pick", i), "Wybierz", false).on_click(move |_, w, cx| {
+                                if !w.has_active_dialog(cx) {
+                                    return;
                                 }
-                                Entry::Item(a) => ed.add_line(
-                                    Line {
-                                        name: a.name,
-                                        unit: a.unit,
-                                        quantity: "1".into(),
-                                        net_price: display_price(a.price_grosz),
-                                        tax: a.tax_label,
-                                    },
-                                    w,
-                                    cx,
-                                ),
-                            }
-                            v.changed(cx);
-                        },
-                    )),
-                ));
+                                w.close_dialog(cx);
+                                let _ = view.update(cx, |v, cx| {
+                                    let Some(ed) = v
+                                        .editor
+                                        .as_mut()
+                                        .filter(|ed| ed.fields[5].entity_id() == editor_id)
+                                    else {
+                                        return;
+                                    };
+                                    let Some((id, item)) = items.get(i).cloned() else {
+                                        return;
+                                    };
+                                    match item {
+                                        Entry::Customer(c) => {
+                                            ed.customer = Some(id);
+                                            for (index, s) in
+                                                [c.name, c.address, c.tax_id, c.email, c.phone]
+                                                    .into_iter()
+                                                    .enumerate()
+                                            {
+                                                ed.fields[index] = input(s, w, cx)
+                                            }
+                                        }
+                                        Entry::Item(a) => ed.add_line(
+                                            Line {
+                                                name: a.name,
+                                                unit: a.unit,
+                                                quantity: "1".into(),
+                                                net_price: display_price(a.price_grosz),
+                                                tax: a.tax_label,
+                                            },
+                                            w,
+                                            cx,
+                                        ),
+                                    }
+
+                                    v.changed(cx);
+                                });
+                            }),
+                        ),
+                );
             }
-            return p;
-        }
+            dialog
+                .title(heading().child(title))
+                .w(px(560.))
+                .child(list)
+                .footer(
+                    button("close-picker", "Wróć do formularza", false)
+                        .on_click(|_, w, cx| w.close_dialog(cx)),
+                )
+        });
+    }
+    pub(super) fn invoice_panel(&self, mut p: Stateful<Div>, cx: &Context<Self>) -> Stateful<Div> {
+        let Some(ed) = &self.editor else { return p };
         let f = &ed.fields;
+        let t = Theme::global(cx);
+        let date = |label, f| labelled(label, cx).child(date_picker(f, label, cx));
         p = p
             .track_scroll(&ed.scroll)
+            .child(row().child(heading().child("Nabywca")).child(self.pick(
+                Directory::Customers,
+                "Z kartoteki",
+                cx,
+            )))
             .child(
                 row()
-                    .child(div().text_lg().child("Nabywca"))
-                    .child(self.pick(Directory::Customers, "Z kartoteki", cx)),
+                    .child(field("Nazwa", &f[0], None, cx))
+                    .child(field("Adres", &f[1], None, cx)),
             )
             .child(
                 row()
-                    .child(field("Nazwa", &f[0]))
-                    .child(field("Adres", &f[1])),
+                    .child(field("NIP", &f[2], None, cx))
+                    .child(field("E-mail", &f[3], None, cx))
+                    .child(field("Telefon", &f[4], None, cx)),
+            )
+            .child(heading().child("Dokument"))
+            .child(
+                row()
+                    .child(date("Data wystawienia", &f[5]))
+                    .child(date("Data sprzedaży", &f[6]))
+                    .child(date("Termin płatności", &f[7])),
             )
             .child(
                 row()
-                    .child(field("NIP", &f[2]))
-                    .child(field("E-mail", &f[3]))
-                    .child(field("Telefon", &f[4])),
-            )
-            .child(div().text_lg().child("Dokument   /   RRRR-MM-DD"))
-            .child(
-                row()
-                    .child(field("Data wystawienia", &f[5]))
-                    .child(field("Data sprzedaży", &f[6]))
-                    .child(field("Termin płatności", &f[7])),
+                    .child(field("Metoda płatności", &f[8], None, cx))
+                    .child(field("Waluta", &f[9], None, cx))
+                    .child(field("Miejsce wystawienia", &f[10], None, cx)),
             )
             .child(
                 row()
-                    .child(field("Metoda płatności", &f[8]))
-                    .child(field("Waluta", &f[9]))
-                    .child(field("Miejsce wystawienia", &f[10])),
+                    .child(field("Status VAT sprzedawcy", &f[11], None, cx))
+                    .child(field("Uwagi", &f[12], None, cx)),
             )
             .child(
                 row()
-                    .child(field("Status VAT sprzedawcy", &f[11]))
-                    .child(field("Uwagi", &f[12])),
-            )
-            .child(
-                row()
-                    .child(div().text_lg().child("Pozycje"))
+                    .child(heading().child("Pozycje"))
                     .child(self.pick(Directory::Catalog, "Z katalogu", cx))
                     .child(
                         button("add-line", "Dodaj pozycję", false).on_click(cx.listener(
@@ -332,37 +376,38 @@ impl Workspace {
             let gross = calculate(&l.data(cx))
                 .map(|r| format!("Brutto   {}", display_price(r.amounts.gross)))
                 .unwrap_or_default();
-            p = p.child(
-                div()
-                    .flex_none()
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .border_t_1()
-                    .border_color(rgb(0x656571))
-                    .pt_3()
-                    .child(
-                        row()
-                            .child(field("Nazwa pozycji", name))
-                            .child(gross)
-                            .child(button(("remove-line", i), "Usuń", false).on_click(
-                                cx.listener(move |v, _, _, cx| {
-                                    if let Some(ed) = &mut v.editor
-                                        && ed.remove_line(i, line_id)
-                                    {
-                                        v.changed(cx)
-                                    }
-                                }),
-                            )),
-                    )
-                    .child(
-                        row()
-                            .child(field("Jednostka", unit))
-                            .child(field("Ilość", qty))
-                            .child(field("Cena netto", price))
-                            .child(field("VAT % / zw / np", tax)),
-                    ),
-            );
+            p =
+                p.child(
+                    div()
+                        .flex_none()
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .border_t_1()
+                        .border_color(t.border)
+                        .pt_3()
+                        .child(
+                            row()
+                                .child(field("Nazwa pozycji", name, None, cx))
+                                .child(gross)
+                                .child(destructive(("remove-line", i), "Usuń").on_click(
+                                    cx.listener(move |v, _, _, cx| {
+                                        if let Some(ed) = &mut v.editor
+                                            && ed.remove_line(i, line_id)
+                                        {
+                                            v.changed(cx)
+                                        }
+                                    }),
+                                )),
+                        )
+                        .child(
+                            row()
+                                .child(field("Jednostka", unit, None, cx))
+                                .child(field("Ilość", qty, Some(Numeric::Quantity), cx))
+                                .child(field("Cena netto", price, Some(Numeric::Price), cx))
+                                .child(field("VAT % / zw / np", tax, None, cx)),
+                        ),
+                );
         }
         p
     }

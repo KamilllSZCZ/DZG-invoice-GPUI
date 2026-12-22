@@ -57,7 +57,7 @@ fn run_profile(root: PathBuf) -> Result<(), dualzone_garage_lib::errors::AppErro
     let settings = settings::get_settings(&db)?;
     let assets = ui::Assets::load(&db);
     gpui_kit::application()
-        .with_assets(gpui_kit::assets::Assets)
+        .with_assets(gpui_kit::assets::AllAssets)
         .run(move |cx| {
             gpui_kit::init(cx);
 
@@ -68,16 +68,40 @@ fn run_profile(root: PathBuf) -> Result<(), dualzone_garage_lib::errors::AppErro
                 }
             })
             .detach();
-            let bounds = Bounds::centered(None, size(px(1180.), px(800.)), cx);
+            let available = cx
+                .primary_display()
+                .map(|d| d.bounds().size)
+                .unwrap_or(size(px(1280.), px(900.)));
+            // Exercise the logical viewport of a Full HD display without changing Windows settings.
+            #[cfg(test)]
+            let available = match std::env::var("DZ_TEST_SCALE").as_deref() {
+                Ok("minimum") => size(px(712.), px(516.)),
+                Ok(value) => match value.parse::<u16>() {
+                    Ok(percent @ 100..=200) => size(
+                        px(192000. / f32::from(percent)),
+                        px(108000. / f32::from(percent)),
+                    ),
+                    _ => available,
+                },
+                _ => available,
+            };
+            let bounds = Bounds::centered(
+                None,
+                size(
+                    (available.width - px(32.)).clamp(px(680.), px(1200.)),
+                    (available.height - px(76.)).clamp(px(440.), px(820.)),
+                ),
+                cx,
+            );
             gpui_kit::open_window(
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
-                    window_min_size: Some(size(px(840.), px(560.))),
+                    window_min_size: Some(size(px(680.), px(440.))),
                     titlebar: Some(TitlebarOptions {
                         title: Some("Dual Zone Garage".into()),
-                        ..Default::default()
+                        ..component::TitleBar::title_bar_options()
                     }),
-                    ..Default::default()
+                    ..component::TitleBar::window_options()
                 },
                 cx,
                 move |window, cx| {

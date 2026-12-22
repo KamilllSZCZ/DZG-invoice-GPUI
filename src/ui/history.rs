@@ -3,7 +3,7 @@ use dualzone_garage_lib::{
     models::invoice::{Draft, Invoice, Summary},
     services::{calculation::totals, directories::display_price, document::Document, invoices},
 };
-use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::component::input::InputState;
 
 struct Preview {
     document: Arc<Document>,
@@ -53,14 +53,36 @@ impl Preview {
 pub(super) struct History {
     filters: [Entity<InputState>; 3],
     rows: Vec<Summary>,
+    issued: Option<bool>,
+    page: usize,
     preview: Option<Preview>,
 }
 impl History {
-    pub fn new(w: &mut Window, cx: &mut App) -> Self {
+    pub fn new(w: &mut Window, cx: &mut Context<Workspace>) -> Self {
+        use gpui_kit::component::input::InputEvent;
+        let filters = ["Numer lub nabywca", "Od RRRR-MM-DD", "Do RRRR-MM-DD"]
+            .map(|s| cx.new(|cx| InputState::new(w, cx).placeholder(s)));
+        for f in &filters {
+            cx.subscribe(f, |v, _, ev, cx| {
+                if v.form.page != Page::History || v.dialog_open || v.history.preview.is_some() {
+                    return;
+                }
+                match ev {
+                    InputEvent::Change => v.changed(cx),
+                    InputEvent::PressEnter { .. } => {
+                        v.changed(cx);
+                        v.load_documents(cx)
+                    }
+                    _ => (),
+                }
+            })
+            .detach();
+        }
         Self {
-            filters: ["Numer lub nabywca", "Od RRRR-MM-DD", "Do RRRR-MM-DD"]
-                .map(|s| cx.new(|cx| InputState::new(w, cx).placeholder(s))),
+            filters,
             rows: vec![],
+            issued: None,
+            page: 0,
             preview: None,
         }
     }
@@ -97,6 +119,8 @@ impl Workspace {
             }
         });
         self.history.rows.clear();
+        self.history.page = 0;
+        self.page_scroll.set_offset(Point::default());
         self.query(
             cx,
             move |db| invoices::history(db, &query, &from, &to, home.then_some(5)),
@@ -138,7 +162,10 @@ impl Workspace {
         if self.dialog_open {
             return Ok(());
         }
-        let Some(ed) = self.editor.as_ref().filter(|ed| !ed.picking()) else {
+        if w.has_active_dialog(cx) {
+            return Ok(());
+        }
+        let Some(ed) = self.editor.as_ref() else {
             return Ok(());
         };
         let data = ed.data(cx);
@@ -261,13 +288,44 @@ impl Workspace {
         b
     }
     pub(super) fn records(&self, mut p: Stateful<Div>, cx: &Context<Self>) -> Stateful<Div> {
-        if self.form.page == Page::History {
+        let t = Theme::global(cx);
+        let history = self.form.page == Page::History;
+        if history {
             if let Some(preview) = &self.history.preview {
                 return self.preview_panel(p, preview, cx);
             }
+            let [query, from, to] = &self.history.filters;
+            let mut group = tabs(t);
+            for (label, filter) in [
+                ("Wszystkie", None),
+                ("Wystawione", Some(true)),
+                ("Szkice", Some(false)),
+            ] {
+                group = group.child(
+                    tab(label, label, self.history.issued == filter, t).on_click(cx.listener(
+                        move |v, _, _, cx| {
+                            v.history.issued = filter;
+                            v.history.page = 0;
+                            v.page_scroll.set_offset(Point::default());
+                            cx.notify()
+                        },
+                    )),
+                );
+            }
+            p = p.child(div().flex().flex_none().child(group)).child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .child(search_input(query, "Numer lub nabywca", t)),
+            );
             let mut row = div().flex().flex_none().items_center().gap_2();
-            for f in &self.history.filters {
-                row = row.child(div().flex_1().min_w_0().child(Input::new(f)))
+            for (label, field) in [("Od", from), ("Do", to)] {
+                row = row.child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(date_picker(field, label, cx)),
+                );
             }
             p = p.child(
                 row.child(
@@ -290,38 +348,69 @@ impl Workspace {
             );
         }
         if self.loading {
-            return p.child("Wczytywanie dokumentów…");
+            return p.child(loading(t, "Wczytywanie dokumentów…"));
         }
-        if self.history.rows.is_empty() {
-            return p.child("Brak dokumentów do wyświetlenia.");
+        let status = if history { self.history.issued } else { None };
+        let matches = |item: &&Summary| status.is_none_or(|issued| item.number.is_some() == issued);
+        let count = self.history.rows.iter().filter(matches).count();
+        if count == 0 {
+            let (title, hint) = if history {
+                ("Brak wyników", "Zmień filtry lub wybierz inną zakładkę.")
+            } else {
+                (
+                    "Nie masz jeszcze dokumentów",
+                    "Tutaj pojawi się pięć ostatnich faktur i szkiców.",
+                )
+            };
+            return p.child(empty(t, Glyph::FileStack, title, hint));
         }
-        for (n, item) in self.history.rows.iter().enumerate() {
+        let mut table = card(t).child(
+            table_header(t)
+                .child(div().flex_1().child("Dokument i nabywca"))
+                .child(div().w(px(100.)).child("Status"))
+                .child(div().w(px(120.)).text_right().child("Brutto"))
+                .child(
+                    div()
+                        .w(px(if history { 176. } else { 84. }))
+                        .text_right()
+                        .child("Działania"),
+                ),
+        );
+        for (n, item) in page_rows(self.history.rows.iter().filter(matches), self.history.page) {
             let id = item.id;
             let issued = item.number.is_some();
             let number = item
                 .number
                 .clone()
                 .unwrap_or_else(|| format!("Szkic #{id}"));
-            let mut row = div()
-                .flex()
-                .flex_none()
-                .items_center()
-                .gap_3()
-                .py_2()
-                .border_t_1()
-                .border_color(rgb(0x656571))
+            let row = table_row(t)
                 .child(
                     div()
                         .flex_1()
                         .min_w_0()
                         .child(div().font_weight(FontWeight::SEMIBOLD).child(number))
-                        .child(format!("{}    {}", item.date, item.customer)),
+                        .child(caption(t).child(format!("{}    {}", item.date, item.customer))),
                 )
+                .child(div().flex().w(px(100.)).flex_none().child(badge(t, issued)))
                 .child(
-                    item.gross
-                        .map(|g| format!("{} {}", display_price(g), item.currency))
-                        .unwrap_or_default(),
-                )
+                    div()
+                        .w(px(120.))
+                        .flex_none()
+                        .text_right()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(
+                            item.gross
+                                .map(|g| format!("{} {}", display_price(g), item.currency))
+                                .unwrap_or_else(|| "—".into()),
+                        ),
+                );
+            let mut actions = div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_end()
+                .gap_1()
+                .w(px(if history { 176. } else { 84. }))
                 .child(
                     button(
                         ("view", n),
@@ -333,7 +422,7 @@ impl Workspace {
                     })),
                 );
             if !issued && self.form.page == Page::History {
-                row = row.child(button(("remove-draft", n), "Usuń szkic", false).on_click(
+                actions = actions.child(destructive(("remove-draft", n), "Usuń szkic").on_click(
                     cx.listener(move |v, _, w, cx| {
                         v.ask("Usunąć ten szkic?".into(), w, cx, move |v, w, cx| {
                             v.operation(
@@ -346,7 +435,19 @@ impl Workspace {
                     }),
                 ));
             }
-            p = p.child(row);
+            table = table.child(row.child(actions));
+        }
+        p = p.child(table);
+        if count > PAGE_SIZE {
+            p = p.child(pagination(
+                count,
+                self.history.page,
+                |v, page| {
+                    v.history.page = page;
+                    v.page_scroll.set_offset(Point::default());
+                },
+                cx,
+            ));
         }
         p
     }

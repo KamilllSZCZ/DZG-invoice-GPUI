@@ -1,4 +1,17 @@
+pub(crate) mod controls;
 mod dashboard;
+mod design;
+mod shell;
+use controls::*;
+pub use design::apply_theme;
+use design::*;
+use gpui_kit::{
+    assets::IconName as Glyph,
+    component::{
+        TitleBar, WindowExt,
+        button::{Button, ButtonVariants},
+    },
+};
 mod directory;
 mod editor;
 mod history;
@@ -20,18 +33,6 @@ use gpui_kit::{
 };
 use std::sync::Arc;
 
-pub fn apply_theme(p: &AppPreferences, cx: &mut App) {
-    match p.theme.as_deref() {
-        Some("system") => Theme::sync_system_appearance(None, cx),
-        Some("light") => Theme::change(ThemeMode::Light, None, cx),
-        _ => Theme::change(ThemeMode::Dark, None, cx),
-    }
-    // A native Windows message loop can re-enter GPUI during an input dispatch.
-    Theme::update(cx, |theme| {
-        theme.cursor_blink = gpui_kit::base::input::CursorBlink::steady()
-    });
-}
-
 pub struct Assets {
     logo: Result<Option<Arc<Image>>, AppError>,
     preview: Result<String, AppError>,
@@ -45,12 +46,7 @@ impl Assets {
         }
     }
     fn number(db: &DatabaseState) -> Result<String, AppError> {
-        numbering::preview_next_number(db, DocumentTypeKey::invoice()).map(|n| {
-            format!(
-                "Następny numer według zapisanych ustawień     {}",
-                n.formatted_number
-            )
-        })
+        numbering::preview_next_number(db, DocumentTypeKey::invoice()).map(|n| n.formatted_number)
     }
 }
 
@@ -66,22 +62,12 @@ pub struct Workspace {
     form: Form,
     logo: Option<Arc<Image>>,
     notice: String,
+    toast_timer: Option<Task<()>>,
     error: bool,
     preview: String,
-}
-
-fn button(id: impl Into<ElementId>, label: &'static str, active: bool) -> Stateful<Div> {
-    div()
-        .id(id)
-        .flex_none()
-        .px_3()
-        .py_2()
-        .rounded_md()
-        .cursor_pointer()
-        .bg(rgb(if active { 0xff6f00 } else { 0x30313a }))
-        .text_color(rgb(if active { 0x171719 } else { 0xf6f6f7 }))
-        .hover(move |d| d.bg(rgb(if active { 0xff8a30 } else { 0x53415b })))
-        .child(label)
+    mark: Arc<Image>,
+    collapsed: bool,
+    page_scroll: ScrollHandle,
 }
 
 impl Workspace {
@@ -92,6 +78,13 @@ impl Workspace {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        cx.observe_window_appearance(w, |v, _, cx| {
+            if v.saved.preferences.theme.as_deref() == Some("system") {
+                apply_theme(&v.saved.preferences, cx);
+                cx.notify()
+            }
+        })
+        .detach();
         let view = cx.weak_entity();
         w.on_window_should_close(cx, move |w, cx| {
             let Some(view) = view.upgrade() else {
@@ -112,8 +105,15 @@ impl Workspace {
             form,
             logo: None,
             notice: String::new(),
+            toast_timer: None,
             error: false,
             preview: String::new(),
+            mark: Arc::new(Image::from_bytes(
+                ImageFormat::Svg,
+                include_bytes!("../installer/garage.svg").to_vec(),
+            )),
+            collapsed: false,
+            page_scroll: ScrollHandle::new(),
         };
         result.apply_assets(assets, cx);
         result.load_documents(cx);
@@ -121,6 +121,10 @@ impl Workspace {
     }
     fn request_close(&mut self, w: &mut Window, cx: &mut Context<Self>) -> bool {
         if self.dialog_open {
+            return false;
+        }
+        if w.has_active_dialog(cx) {
+            w.close_dialog(cx);
             return false;
         }
         if self.can_leave(cx) {
@@ -160,6 +164,19 @@ impl Workspace {
                             w.focus(&handle, cx);
                         }
                         finish(v, result, w, cx);
+                        if !v.error && !v.notice.is_empty() {
+                            let message = v.notice.clone();
+                            v.toast_timer = Some(cx.spawn(async move |view, cx| {
+                                cx.background_executor()
+                                    .timer(std::time::Duration::from_secs(6))
+                                    .await;
+                                let _ = view.update(cx, |v, cx| {
+                                    if !v.error && v.notice == message {
+                                        v.changed(cx)
+                                    }
+                                });
+                            }));
+                        }
                         cx.notify();
                     });
                 }
@@ -342,8 +359,13 @@ impl Workspace {
         label: &'static str,
         action: FileAction,
         cx: &Context<Self>,
-    ) -> Stateful<Div> {
-        button(id, label, false).on_click(cx.listener(move |this, _, w, cx| {
+    ) -> Button {
+        let control = match action {
+            FileAction::RemoveLogo => destructive(id, label),
+            FileAction::Export => button(id, label, true),
+            _ => button(id, label, false),
+        };
+        control.on_click(cx.listener(move |this, _, w, cx| {
             this.operation(
                 w,
                 cx,
@@ -422,85 +444,43 @@ impl Workspace {
 }
 
 impl Render for Workspace {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let dark = Theme::global(cx).is_dark();
-        if self.dialog_open {
-            return div()
-                .size_full()
-                .flex()
-                .items_center()
-                .justify_center()
-                .bg(rgb(if dark { 0x191a20 } else { 0xeff0f4 }))
-                .text_color(rgb(if dark { 0xffffff } else { 0x202027 }))
-                .child("Oczekiwanie na zakończenie operacji…");
-        }
-        let compact = self.saved.preferences.density.as_deref() == Some("compact");
-        let page = self.form.page;
-        let mut nav = div()
+    fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = Theme::global(cx);
+        let narrow = w.viewport_size().width < px(965.);
+        let spacing = Spacing::new(self.saved.preferences.density.as_deref() == Some("compact"));
+        let root = div()
             .flex()
             .flex_col()
-            .flex_none()
-            .w(px(235.))
-            .id("nav-scroll")
-            .overflow_y_scroll()
-            .bg(rgb(0x191a20))
-            .text_color(rgb(0xffffff))
-            .p_5()
-            .gap_2()
-            .child(
+            .size_full()
+            .bg(t.background)
+            .text_color(t.foreground)
+            .font_family(t.font_family.clone())
+            .text_size(px(BODY))
+            .child(self.title_bar(t));
+        if self.dialog_open {
+            return root.child(
                 div()
-                    .text_xl()
-                    .font_weight(FontWeight::BOLD)
-                    .child("Dual Zone ")
-                    .child(div().text_color(rgb(0xff6f00)).child("Garage")),
-            )
-            .child(
-                div()
-                    .mt_8()
-                    .mb_2()
-                    .text_xs()
-                    .text_color(rgb(0xb9b8c5))
-                    .child("OBSZAR ROBOCZY"),
+                    .flex()
+                    .flex_1()
+                    .items_center()
+                    .justify_center()
+                    .child(card(t).p_2().child(loading(t, "Trwa operacja…"))),
             );
-        let mut title = "";
-        for (i, (dest, label)) in MENU.into_iter().enumerate() {
-            if dest == Page::Company {
-                nav = nav.child(
-                    div()
-                        .mt_3()
-                        .text_xs()
-                        .text_color(rgb(0xb9b8c5))
-                        .child("USTAWIENIA"),
-                );
-            }
-            if dest == page.parent() {
-                title = label;
-            }
-            nav = nav.child(button(("nav", i), label, dest == page.parent()).on_click(
-                cx.listener(move |this, _, w, cx| {
-                    if dest != this.form.page || matches!(dest, Page::Invoice | Page::History) {
-                        this.confirm_discard(w, cx, move |v, w, cx| v.navigate(dest, w, cx));
-                    }
-                }),
-            ));
         }
-        nav = nav
-            .child(div().flex_1())
-            .child(div().text_xs().text_color(rgb(0xb9b8c5)).child(format!(
-                "Wersja {}    •    Lokalnie",
-                env!("CARGO_PKG_VERSION")
-            )));
+        let page = self.form.page;
         let mut panel = div()
             .id(("section", page as usize))
             .flex()
             .flex_col()
             .flex_1()
             .min_h_0()
+            .min_w_0()
             .overflow_y_scroll()
-            .gap(px(if compact { 8. } else { 16. }))
-            .p_5()
-            .rounded_lg()
-            .bg(rgb(if dark { 0x202127 } else { 0xffffff }));
+            .gap(spacing.gap)
+            .p(spacing.inset);
+        if page != Page::Invoice {
+            panel = panel.track_scroll(&self.page_scroll);
+        }
         if page == Page::Home {
             panel = self.dashboard(panel, cx);
         }
@@ -535,38 +515,47 @@ impl Render for Workspace {
         if page == Page::Series {
             panel = panel
                 .child("Dostępne pola wzoru    {prefix}    {counter}    {month}    {year}")
-                .child(self.preview.clone());
+                .child(format!(
+                    "Następny numer według zapisanych ustawień     {}",
+                    self.preview
+                ));
         }
+        let mut form = card(t).p(spacing.inset).gap(spacing.gap);
         for (i, &(key, label)) in page.fields().iter().enumerate() {
-            let mut row = div()
-                .flex()
-                .flex_none()
-                .items_center()
-                .gap_2()
-                .child(div().w(px(175.)).flex_none().child(label));
-            if let Some(input) = self.form.input(i) {
+            let mut row = div().flex().flex_none().items_center().gap_2().child(
+                div()
+                    .w(px(if narrow { 142. } else { 183. }))
+                    .flex_none()
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(label),
+            );
+            if let Some(input) = self.form.input(i, cx) {
                 row = row.child(div().flex_1().min_w_0().child(input));
             } else {
                 let current = self.form.raw(i, cx);
-                for (j, &(value, caption)) in choices(key).iter().enumerate() {
-                    row = row.child(
-                        button(
-                            ("choice", 10 * i + j),
-                            caption,
-                            current == value || (current.is_empty() && j == 0 && key != "kind"),
-                        )
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            if this.form.page != page || this.dialog_open {
-                                return;
-                            }
-                            this.form.choose(i, value);
-                            this.notice.clear();
-                            cx.notify();
-                        })),
-                    );
+                if matches!(key, "kind" | "reset_policy" | "template") {
+                    row = row.child(select(page, i, key, current, cx));
+                } else {
+                    let mut group = tabs(t);
+                    for (j, &(value, caption)) in choices(key).iter().enumerate() {
+                        let active = current == value || (current.is_empty() && j == 0);
+                        group =
+                            group.child(tab(("choice", 10 * i + j), caption, active, t).on_click(
+                                cx.listener(move |v, _, _, cx| {
+                                    if v.form.page == page && !v.dialog_open {
+                                        v.form.choose(i, value);
+                                        v.changed(cx);
+                                    }
+                                }),
+                            ));
+                    }
+                    row = row.child(group);
                 }
             }
-            panel = panel.child(row);
+            form = form.child(row);
+        }
+        if !page.fields().is_empty() {
+            panel = panel.child(form);
         }
         if page == Page::Appearance {
             panel = panel.child(self.sample(cx));
@@ -598,24 +587,17 @@ impl Render for Workspace {
                         )),
                 );
         }
-        let active_editor = self.editor.as_ref().filter(|ed| !ed.picking());
+        let active_editor = self.editor.as_ref();
         let mut feedback = div().flex().flex_col().flex_1().min_w_0().gap_1();
         if let Some(editor) = active_editor {
             feedback = feedback.child(editor.summary(cx));
         }
-        if !self.notice.is_empty() {
-            feedback = feedback.child(
-                div()
-                    .text_color(rgb(match (self.error, dark) {
-                        (true, true) => 0xff9088,
-                        (true, false) => 0xa61717,
-                        (false, true) => 0x9fe5ba,
-                        _ => 0x126334,
-                    }))
-                    .child(self.notice.clone()),
-            );
-        }
         let mut bottom = div()
+            .px(spacing.inset)
+            .py_3()
+            .bg(t.sidebar)
+            .border_t_1()
+            .border_color(t.border)
             .flex()
             .flex_none()
             .gap_3()
@@ -652,37 +634,28 @@ impl Render for Workspace {
                     },
                 )));
         }
-        div()
-            .size_full()
+        let mut content = div()
             .flex()
-            .text_sm()
-            .bg(rgb(if dark { 0x131419 } else { 0xeff0f4 }))
-            .text_color(rgb(if dark { 0xf3f3f5 } else { 0x202027 }))
-            .child(nav)
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_w_0()
-                    .p_6()
-                    .gap_4()
-                    .child(
-                        div()
-                            .text_2xl()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .border_l_4()
-                            .border_color(rgb(0x9c27b0))
-                            .pl_3()
-                            .child(if self.editor.as_ref().is_some_and(|v| v.id.is_some()) {
-                                "Edycja szkicu"
-                            } else {
-                                title
-                            }),
-                    )
-                    .child(panel)
-                    .child(bottom),
-            )
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .flex_col()
+            .child(self.topbar(narrow, &spacing, cx))
+            .child(panel);
+        if !self.notice.is_empty() {
+            content = content.child(self.toast(cx));
+        }
+        if active_editor.is_some() || !page.fields().is_empty() {
+            content = content.child(bottom);
+        }
+        root.child(
+            div()
+                .flex()
+                .flex_1()
+                .min_h_0()
+                .child(self.sidebar(narrow, &spacing, cx))
+                .child(content),
+        )
     }
 }
 #[cfg(test)]
@@ -716,24 +689,46 @@ fn step_when_ready(
 #[cfg(test)]
 pub fn smoke_test(view: Entity<Workspace>, window: &mut Window, cx: &mut App) {
     window.defer(cx, move |w, cx| {
-        for page in MENU
-            .iter()
-            .map(|(p, _)| *p)
-            .chain([Page::CustomerEditor, Page::ItemEditor])
-        {
-            view.update(cx, |v, cx| {
-                v.navigate(page, w, cx);
-                assert!(!v.error, "{}", v.notice);
-                v.form.exercise_fields(w, cx);
-                if page.directory().is_some() {
-                    v.list.exercise_search(w, cx);
+        let original = view.read(cx).saved.preferences.clone();
+        for theme in ["dark", "light", "system"] {
+            for density in ["comfortable", "compact"] {
+                let p = AppPreferences {
+                    theme: Some(theme.into()),
+                    density: Some(density.into()),
+                    ..original.clone()
+                };
+                apply_theme(&p, cx);
+                assert!(gpui_kit::base::Theme::global(cx).cursor_blink.is_steady());
+                if theme != "system" {
+                    assert_eq!(Theme::global(cx).is_dark(), theme == "dark");
                 }
-                cx.notify();
-            });
-            w.refresh();
-            w.draw(cx).clear(cx);
-            eprintln!("Rendered page {}", page as usize);
+                view.update(cx, |v, _| v.saved.preferences = p);
+                for page in MENU
+                    .iter()
+                    .map(|(p, _)| *p)
+                    .chain([Page::CustomerEditor, Page::ItemEditor])
+                {
+                    view.update(cx, |v, cx| {
+                        v.navigate(page, w, cx);
+                        assert!(!v.error, "{}", v.notice);
+                        v.form.exercise_fields(w, cx);
+                        if page.directory().is_some() {
+                            v.list.exercise_search(w, cx);
+                        }
+                        cx.notify();
+                    });
+                    w.refresh();
+                    w.draw(cx).clear(cx);
+                }
+
+                eprintln!(
+                    "Rendered 13 pages: {theme}, {density}, {:?}",
+                    w.viewport_size()
+                );
+            }
         }
+        apply_theme(&original, cx);
+        view.update(cx, |v, _| v.saved.preferences = original);
         view.update(cx, |v, cx| {
             v.query(
                 cx,
