@@ -1,0 +1,181 @@
+use super::*;
+use crate::form::SETTINGS;
+use gpui_kit::component::Sizable;
+impl Workspace {
+    pub(super) fn refresh_series(&mut self, cx: &mut Context<Self>) {
+        let input = self.form.draft(cx).and_then(|v| {
+            serde_json::from_value::<NumberingSeriesSettings>(v)
+                .map_err(|_| AppError::new("validation_error", "Sprawdź dane numeracji."))
+        });
+        self.series_preview = "Obliczanie…".into();
+        self.query(
+            cx,
+            move |db| {
+                Ok(
+                    match input.and_then(|s| numbering::preview_series(db, &s)) {
+                        Ok(n) => n.formatted_number,
+                        Err(e) => e.user_message().to_owned(),
+                    },
+                )
+            },
+            |v, value| v.series_preview = value,
+        );
+    }
+    pub(super) fn page_intro(&self, mut p: Stateful<Div>, cx: &Context<Self>) -> Stateful<Div> {
+        let page = self.form.page;
+        let t = Theme::global(cx);
+        if page.settings() {
+            let mut tabs = div().flex().flex_none().gap_1().flex_wrap();
+            for (dest, label) in SETTINGS {
+                tabs = tabs.child(
+                    tab(("settings", dest as usize), label, page == dest, t)
+                        .on_click(cx.listener(move |v, _, w, cx| v.jump(dest, w, cx))),
+                );
+            }
+            p = p.child(tabs);
+        }
+        let (title, description) = match page {
+            Page::Company => (
+                "Dane firmy",
+                "Nazwa i adres sprzedawcy są potrzebne do wystawienia faktury. Logo zapisuje się niezależnie od formularza.",
+            ),
+            Page::Defaults => (
+                "Domyślne wartości",
+                "Te dane uzupełniają nowe formularze. Termin płatności jest liczony w dniach od daty wystawienia.",
+            ),
+            Page::Series => (
+                "Numeracja faktur",
+                "Wzór musi zawierać {counter}. Możesz też użyć {prefix}, {month} i {year}. Podgląd uwzględnia bieżącą datę oraz zajęte numery.",
+            ),
+            Page::Appearance => (
+                "Wygląd dokumentów",
+                "Zmiany dotyczą przyszłych faktur. Wzór pokazuje zapisane dane firmy. Brakujące dane zastępują etykiety.",
+            ),
+            Page::Preferences => (
+                "Personalizacja",
+                "Motyw systemowy reaguje na ustawienia Windows. Mniejsze odstępy pozwalają wyświetlić więcej danych.",
+            ),
+            Page::Backup => (
+                "Kopie lokalne",
+                "Twórz kopie przed aktualizacjami. Przed przywróceniem aplikacja sprawdzi plik i utworzy kopię bezpieczeństwa.",
+            ),
+            Page::CustomerEditor => (
+                "Dane i kontakt",
+                "Podaj nazwę kontrahenta. Adres jest potrzebny przy wystawieniu faktury.",
+            ),
+            Page::ItemEditor => (
+                "Pozycja katalogowa",
+                "Podaj cenę netto bez VAT. Kod waluty określasz na fakturze. Dopuszczalne oznaczenia to stawka procentowa, zw lub np.",
+            ),
+            Page::Help=>return self.help(p,cx),
+            Page::About=>return p.child(card(t).p_5().gap_3()
+                .child(img(self.mark.clone()).size(px(52.))).child(heading().child("Dual Zone Garage"))
+                .child(concat!("Wersja testowa ",env!("CARGO_PKG_VERSION"),"  ·  Windows x64"))
+                .child(caption(t).child("Lokalny generator faktur  ·  Rust, GPUI Kit, SQLite"))
+                .child("Dane są przechowywane na tym komputerze. Użytkownik odpowiada za kopie i weryfikację danych przed wystawieniem.")),
+            _=>return p,
+        };
+        let mut intro = div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .gap_1()
+            .child(heading().child(title))
+            .child(caption(t).child(description));
+        if let Some(name) = self.similar_customer(cx) {
+            intro = intro.child(
+                div()
+                    .text_color(t.ring)
+                    .child(format!("Możliwy duplikat • {name}. Sprawdź nazwę i NIP.")),
+            );
+        }
+        if page == Page::CustomerEditor
+            && self.form.dirty(cx)
+            && let Ok(data) = self.form.draft(cx)
+            && let Ok(c) = serde_json::from_value(data)
+            && let Err(error) = Entry::Customer(c).validate()
+        {
+            intro = intro.child(
+                div()
+                    .text_color(t.danger_foreground)
+                    .child(error.user_message().to_owned()),
+            );
+        }
+        if page == Page::Series {
+            intro = intro.child(
+                div()
+                    .text_color(t.ring)
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(format!("Następny numer   {}", self.series_preview)),
+            );
+        }
+        if page == Page::Backup {
+            intro = intro.child(format!(
+                "Ostatni eksport   {}",
+                self.last_export.as_deref().unwrap_or("brak informacji")
+            ));
+        }
+        let mut row = div().flex().flex_none().items_center().gap_4().child(intro);
+        if matches!(
+            page,
+            Page::Defaults | Page::Appearance | Page::Preferences | Page::Series
+        ) {
+            row = row.child(button("reset-section","Przywróć domyślne",false).small().on_click(cx.listener(move |v, _, w, cx| {
+                v.ask("Przywrócić domyślne wartości tej sekcji w formularzu? Zmiany wejdą w życie po zapisaniu.".into(),w,cx,|v,w,cx|{
+                    v.form.reset(w,cx);v.changed(cx);
+                })
+            })));
+        }
+        p.child(row)
+    }
+    fn help(&self, mut p: Stateful<Div>, cx: &Context<Self>) -> Stateful<Div> {
+        let t = Theme::global(cx);
+        for (page, title, hint) in [
+            (
+                Page::Company,
+                "Przygotuj firmę",
+                "Wpisz dane sprzedawcy i sprawdź ustawienia numeracji. Dane nabywcy możesz zapisać podczas tworzenia faktury.",
+            ),
+            (
+                Page::Invoice,
+                "Utwórz fakturę",
+                "Wpisz daty lub wybierz je z kalendarza. Dodaj pozycje i sprawdź kwoty oraz podgląd przed potwierdzeniem.",
+            ),
+            (
+                Page::Drafts,
+                "Dokończ szkic",
+                "Szkic można edytować i usunąć. Numer zostanie nadany dopiero po wystawieniu.",
+            ),
+            (
+                Page::History,
+                "Znajdź dokument",
+                "Użyj filtrów i naciśnij Enter. W menu wiersza możesz wydrukować fakturę, zapisać PDF lub utworzyć podobny szkic.",
+            ),
+            (
+                Page::Backup,
+                "Zabezpiecz dane",
+                "Utwórz kopię ZIP i przechowuj ją w bezpiecznym miejscu poza dyskiem komputera.",
+            ),
+        ] {
+            p = p.child(
+                card(t)
+                    .p_4()
+                    .gap_2()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .child(heading().child(title))
+                            .child(
+                                tool(("help", page as usize), Glyph::ArrowUpRight, "Otwórz")
+                                    .on_click(cx.listener(move |v, _, w, cx| v.jump(page, w, cx))),
+                            ),
+                    )
+                    .child(caption(t).child(hint)),
+            );
+        }
+        p
+    }
+}

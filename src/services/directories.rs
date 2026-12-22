@@ -36,7 +36,18 @@ impl Entry {
             Self::Item(v) => &v.name,
         }
     }
-    fn validate(&self) -> Result<(), AppError> {
+    pub fn matches(&self, query: &str) -> bool {
+        let query = query.trim().to_lowercase();
+        match self {
+            Self::Customer(v) => [&v.name, &v.tax_id, &v.address, &v.email, &v.phone]
+                .iter()
+                .any(|s| s.to_lowercase().contains(&query)),
+            Self::Item(v) => [&v.name, &v.unit, &v.tax_label]
+                .iter()
+                .any(|s| s.to_lowercase().contains(&query)),
+        }
+    }
+    pub fn validate(&self) -> Result<(), AppError> {
         if self.name().trim().is_empty() {
             return Err(invalid("Wpisz nazwę."));
         }
@@ -94,6 +105,9 @@ pub fn display_price(value: i64) -> String {
 }
 
 pub fn save(db: &DatabaseState, id: Option<i64>, entry: Entry) -> Result<(), AppError> {
+    save_entry(db, id, entry).map(|_| ())
+}
+pub fn save_entry(db: &DatabaseState, id: Option<i64>, entry: Entry) -> Result<i64, AppError> {
     entry.validate()?;
     db.with_connection(|c|{
  let changed=match entry{
@@ -106,8 +120,21 @@ pub fn save(db: &DatabaseState, id: Option<i64>, entry: Entry) -> Result<(), App
  c.execute(sql,params![v.name.trim(),v.kind,v.unit.trim(),v.price_grosz,v.tax_label.trim(),id])?
  }
  };
- if changed!=1{return Err(invalid("Wpis nie istnieje."))} Ok(())
+ if changed!=1{return Err(invalid("Wpis nie istnieje."))} Ok(id.unwrap_or_else(||c.last_insert_rowid()))
  })
+}
+
+pub fn similar(a: &Customer, b: &Customer) -> bool {
+    let normalize = |s: &str| {
+        s.chars()
+            .filter(|c| c.is_alphanumeric())
+            .flat_map(char::to_lowercase)
+            .collect::<String>()
+    };
+    let tax = normalize(&a.tax_id);
+    let name = normalize(&a.name);
+    (!tax.is_empty() && tax == normalize(&b.tax_id))
+        || (!name.is_empty() && name == normalize(&b.name))
 }
 
 pub fn list(
@@ -129,10 +156,7 @@ pub fn list(
  Directory::Customers=>Entry::Customer(Customer{name:r.get(1)?,address:r.get(2)?,tax_id:r.get(3)?,email:r.get(4)?,phone:r.get(5)?}),
  Directory::Catalog=>Entry::Item(Item{name:r.get(1)?,kind:r.get(2)?,unit:r.get(3)?,price_grosz:r.get(4)?,tax_label:r.get(5)?})
  };
- let found=match &entry{
- Entry::Customer(v)=>[&v.name,&v.tax_id,&v.address,&v.email,&v.phone].iter().any(|s|s.to_lowercase().contains(&query)),
- Entry::Item(v)=>[&v.name,&v.unit,&v.tax_label].iter().any(|s|s.to_lowercase().contains(&query))
- };
+ let found=entry.matches(&query);
  if found{result.push((r.get(0)?,entry))}
  }
  Ok(result)

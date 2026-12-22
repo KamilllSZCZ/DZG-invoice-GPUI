@@ -217,3 +217,115 @@ fn invalid_data_never_allocates_a_number() {
     assert!(history(&db, "", "", "", None).unwrap().is_empty());
     assert_eq!(issue(&db, None, &d).unwrap().number, "1/2028");
 }
+
+#[test]
+fn preview_and_copy_leave_the_number_and_original_intact() {
+    use dualzone_garage_lib::services::{invoices, register::*};
+    let (_temp, db, d) = setup();
+    let mut series = numbering::default_series();
+    series.format = "DEMO-{counter}".into();
+    series.next_counter = 32;
+    assert!(numbering::preview_series(&db, &series).is_err());
+    series.reset_policy = Some(NumberResetPolicy::Never);
+    assert_eq!(
+        numbering::preview_series(&db, &series)
+            .unwrap()
+            .formatted_number,
+        "DEMO-32"
+    );
+    let sample = preview(&db, &d).unwrap();
+    assert!(sample.number.contains("PODGLĄD"));
+    assert_eq!(sample.amounts.gross, 2397);
+    assert_eq!(search(&db, &Filter::default(), 0, 1).unwrap().count, 0);
+    let id = invoices::save(&db, None, &d).unwrap();
+    let invoice = issue(&db, Some(id), &d).unwrap();
+    assert_eq!(invoice.number, "1/2028");
+    let copy = copy_as_draft(&db, id).unwrap();
+    assert_ne!(id, copy);
+    let mut next = draft(&db, copy).unwrap();
+    assert_eq!(next.lines, d.lines);
+    assert_eq!(next.issued, Draft::new(&Default::default()).issued);
+    assert_eq!(next.customer_id, d.customer_id);
+    next.lines.clear();
+    invoices::save(&db, Some(copy), &next).unwrap();
+    assert_eq!(issued(&db, id).unwrap().data, d);
+    assert!(copy_as_draft(&db, copy).is_err());
+    assert_eq!(issue(&db, None, &d).unwrap().number, "2/2028");
+}
+#[test]
+fn register_separates_periods_currencies_and_recent_edits() {
+    use dualzone_garage_lib::services::{invoices, register::*};
+    let (temp, db, mut d) = setup();
+    let day = "2028-02-29".parse().unwrap();
+    let first = invoices::save(&db, None, &d).unwrap();
+    let second = invoices::save(&db, None, &d).unwrap();
+    invoices::save(&db, Some(first), &d).unwrap();
+    issue(&db, None, &d).unwrap();
+    d.currency = "EUR".into();
+    issue(&db, None, &d).unwrap();
+    d.issued = "2028-01-02".into();
+    issue(&db, None, &d).unwrap();
+    d.issued = "2027-01-02".into();
+    d.customer_id = None;
+    issue(&db, None, &d).unwrap();
+    let month = overview(&db, Period::Month, day).unwrap();
+    assert_eq!((month.issued, month.drafts), (2, 2));
+    assert_eq!((month.working[0].id, month.working[1].id), (first, second));
+    assert_eq!(month.recent[0].date, d.issued);
+    assert_eq!(month.totals["EUR"].gross, 2397);
+    assert_eq!(month.totals["PLN"].net, 1949);
+    assert_eq!(month.totals["PLN"].vat, 448);
+    assert_eq!(
+        overview(&db, Period::Year, day).unwrap().totals["EUR"].gross,
+        4794
+    );
+    assert_eq!(overview(&db, Period::All, day).unwrap().issued, 4);
+    assert!(month.backup.is_none());
+    backup::create_backup(&db, temp.path().join("export.zip")).unwrap();
+    assert!(overview(&db, Period::All, day).unwrap().backup.is_some());
+    let mut filter = Filter {
+        customer_id: Some(1),
+        ..Default::default()
+    };
+    assert_eq!(search(&db, &filter, 0, 1).unwrap().count, 5);
+    filter.issued = Some(true);
+    filter.buyer = "łąKA".into();
+    filter.currency = "eur".into();
+    filter.query = "/2028".into();
+    filter.from = "2028-01-02".into();
+    filter.to = "2028-02-29".into();
+    filter.ascending = true;
+    let page = search(&db, &filter, 0, 1).unwrap();
+    assert_eq!(page.count, 2);
+    assert_eq!(page.rows.len(), 1);
+    assert_eq!(page.rows[0].date, filter.from);
+    assert_eq!(search(&db, &filter, 1, 1).unwrap().rows[0].date, filter.to);
+    assert!(search(&db, &filter, 2, 1).unwrap().rows.is_empty());
+    filter.to = "2027-12-30".into();
+    assert!(search(&db, &filter, 0, 2).is_err());
+    let drafts = Filter {
+        issued: Some(false),
+        sort: Sort::Recent,
+        ..Default::default()
+    };
+    assert_eq!(search(&db, &drafts, 0, 1).unwrap().rows[0].id, first);
+}
+#[test]
+fn contact_matching_and_field_feedback() {
+    let (_temp, _db, mut d) = setup();
+    let mut customer = d.buyer.clone();
+    customer.name = "NABYWCA łąka & syn".into();
+    assert!(similar(&customer, &d.buyer));
+    customer.name = "Inna firma".into();
+    assert!(!similar(&customer, &d.buyer));
+    customer.tax_id = "123-45".into();
+    d.buyer.tax_id = "12345".into();
+    assert!(similar(&customer, &d.buyer));
+    customer.email = "bad@".into();
+    assert!(Entry::Customer(customer).validate().is_err());
+    d.currency = "zł".into();
+    d.due = "2028-01-01".into();
+    let fields = field_errors(&d);
+    assert!(fields[7].is_some() && fields[9].is_some());
+    assert!(fields[5].is_none());
+}

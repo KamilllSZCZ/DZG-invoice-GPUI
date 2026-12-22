@@ -48,10 +48,8 @@ pub fn quantity(s: &str) -> Result<i64, AppError> {
         .filter(|n| *n > 0)
         .ok_or_else(err)
 }
-pub fn calculate(line: &Line) -> Result<Calculated, AppError> {
-    let price_grosz = price(&line.net_price)?;
-    let quantity_milli = quantity(&line.quantity)?;
-    let tax = line.tax.trim().to_lowercase();
+pub fn tax_rate(value: &str) -> Result<i64, AppError> {
+    let tax = value.trim().to_lowercase();
     let rate = match tax.as_str() {
         "zw" | "np" => 0,
         s => price(s.strip_suffix('%').unwrap_or(s))
@@ -59,6 +57,12 @@ pub fn calculate(line: &Line) -> Result<Calculated, AppError> {
             .filter(|r| *r <= 10000)
             .ok_or_else(|| invalid("Wpisz stawkę od 0 do 100%, zw lub np."))?,
     };
+    Ok(rate)
+}
+pub fn calculate(line: &Line) -> Result<Calculated, AppError> {
+    let price_grosz = price(&line.net_price)?;
+    let quantity_milli = quantity(&line.quantity)?;
+    let rate = tax_rate(&line.tax)?;
     let net = round(i128::from(price_grosz) * i128::from(quantity_milli), 1000)?;
     let vat = round(i128::from(net) * i128::from(rate), 10000)?;
     Ok(Calculated {

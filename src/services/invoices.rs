@@ -27,9 +27,9 @@ fn write(
         None => encode(d)?,
     };
     let sql = if id.is_some() {
-        "UPDATE invoices SET customer_id=?1,customer=?2,issue_date=?3,currency=?4,snapshot=?5,number=?6,net_grosz=?7,vat_grosz=?8,gross_grosz=?9 WHERE id=?10 AND number IS NULL"
+        "UPDATE invoices SET revision=(SELECT COALESCE(MAX(revision),0)+1 FROM invoices),customer_id=?1,customer=?2,issue_date=?3,currency=?4,snapshot=?5,number=?6,net_grosz=?7,vat_grosz=?8,gross_grosz=?9 WHERE id=?10 AND number IS NULL"
     } else {
-        "INSERT INTO invoices(customer_id,customer,issue_date,currency,snapshot,number,net_grosz,vat_grosz,gross_grosz,id) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)"
+        "INSERT INTO invoices(revision,customer_id,customer,issue_date,currency,snapshot,number,net_grosz,vat_grosz,gross_grosz,id) VALUES((SELECT COALESCE(MAX(revision),0)+1 FROM invoices),?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)"
     };
     let count = c.execute(
         sql,
@@ -81,26 +81,40 @@ pub fn delete_draft(db: &DatabaseState, id: i64) -> Result<(), AppError> {
         }
     })
 }
-fn date(s: &str) -> Result<Date, AppError> {
+pub(super) fn date(s: &str) -> Result<Date, AppError> {
     s.parse::<Date>()
         .ok()
         .filter(|d| d.year() > 0 && d.to_string() == s)
         .ok_or_else(|| invalid("Sprawdź daty. Użyj formatu RRRR-MM-DD."))
 }
-pub fn validate(d: &Draft) -> Result<Date, AppError> {
-    let issue = date(&d.issued)?;
-    date(&d.sold)?;
-    if date(&d.due)? < issue {
-        return Err(invalid("Termin płatności poprzedza wystawienie."));
+pub fn field_errors(d: &Draft) -> [Option<&'static str>; 13] {
+    let mut errors = [None; 13];
+    for (i, text) in [
+        (0, &d.buyer.name),
+        (1, &d.buyer.address),
+        (8, &d.method),
+        (11, &d.vat_status),
+    ] {
+        if text.trim().is_empty() {
+            errors[i] = Some("Uzupełnij to pole.");
+        }
+    }
+    for (i, raw) in [(5, &d.issued), (6, &d.sold), (7, &d.due)] {
+        if date(raw).is_err() {
+            errors[i] = Some("Podaj datę RRRR-MM-DD.");
+        }
+    }
+    if errors[7].is_none() && errors[5].is_none() && d.due < d.issued {
+        errors[7] = Some("Termin płatności poprzedza wystawienie.");
     }
     if d.currency.len() != 3 || !d.currency.bytes().all(|c| c.is_ascii_uppercase()) {
-        return Err(invalid("Wpisz trzyliterowy kod waluty wielkimi literami."));
+        errors[9] = Some("Wpisz trzyliterowy kod waluty wielkimi literami.");
     }
-    if d.buyer.name.trim().is_empty() || d.buyer.address.trim().is_empty() {
-        return Err(invalid("Podaj nazwę i adres nabywcy."));
-    }
-    if d.vat_status.trim().is_empty() || d.method.trim().is_empty() {
-        return Err(invalid("Podaj status VAT sprzedawcy i metodę płatności."));
+    errors
+}
+pub fn validate(d: &Draft) -> Result<Date, AppError> {
+    if let Some(error) = field_errors(d).into_iter().flatten().next() {
+        return Err(invalid(error));
     }
     if d.lines.is_empty()
         || d.lines
@@ -109,7 +123,42 @@ pub fn validate(d: &Draft) -> Result<Date, AppError> {
     {
         return Err(invalid("Dodaj pozycje z nazwą i jednostką."));
     }
-    Ok(issue)
+    date(&d.issued)
+}
+
+pub fn preview(db: &DatabaseState, d: &Draft) -> Result<Invoice, AppError> {
+    validate(d)?;
+    let settings = settings::get_settings(db)?;
+    let seller = settings.company;
+    if [&seller.name, &seller.address]
+        .iter()
+        .any(|v| v.as_deref().is_none_or(|s| s.trim().is_empty()))
+    {
+        return Err(invalid(
+            "Uzupełnij nazwę i adres sprzedawcy w danych firmy.",
+        ));
+    }
+    Ok(Invoice {
+        number: "• PODGLĄD • BEZ NUMERU".into(),
+        data: d.clone(),
+        seller,
+        appearance: settings.appearance,
+        logo: settings::get_company_logo_data_url(db)?,
+        amounts: totals(&d.lines)?,
+        rows: d.lines.iter().map(calculate).collect::<Result<_, _>>()?,
+    })
+}
+pub fn copy_as_draft(db: &DatabaseState, id: i64) -> Result<i64, AppError> {
+    let original = issued(db, id)?;
+    let defaults = settings::get_settings(db)?.document_defaults;
+    let dates = Draft::new(&defaults);
+    let data = Draft {
+        issued: dates.issued,
+        sold: dates.sold,
+        due: dates.due,
+        ..original.data
+    };
+    save(db, None, &data)
 }
 pub fn issue(db: &DatabaseState, id: Option<i64>, d: &Draft) -> Result<Invoice, AppError> {
     let issue = validate(d)?;
@@ -163,29 +212,13 @@ pub fn history(
     to: &str,
     limit: Option<usize>,
 ) -> Result<Vec<Summary>, AppError> {
-    if !from.is_empty() {
-        date(from)?;
-    }
-    if !to.is_empty() {
-        date(to)?;
-    }
-    if !from.is_empty() && !to.is_empty() && from > to {
-        return Err(invalid("Sprawdź kolejność dat."));
-    }
-    let q = query.trim().to_lowercase();
-    db.with_connection(|c|{
- let mut stmt=c.prepare("SELECT id,number,customer,issue_date,gross_grosz,currency FROM invoices WHERE (?1='' OR issue_date>=?1) AND (?2='' OR issue_date<=?2) ORDER BY issue_date DESC,id DESC")?;
- let mut rows=stmt.query(params![from,to])?;
- let mut result=Vec::new();
- while let Some(r)=rows.next()?{
- let s=Summary{id:r.get(0)?,number:r.get(1)?,customer:r.get(2)?,date:r.get(3)?,gross:r.get(4)?,currency:r.get(5)?};
- if s.customer.to_lowercase().contains(&q)||s.number.as_deref().unwrap_or("szkic").to_lowercase().contains(&q){
- result.push(s);
- if limit==Some(result.len()){break}
- }
- }
- Ok(result)
- })
+    let filter = super::register::Filter {
+        query: query.into(),
+        from: from.into(),
+        to: to.into(),
+        ..Default::default()
+    };
+    Ok(super::register::search(db, &filter, 0, limit.unwrap_or(usize::MAX))?.rows)
 }
 
 pub(super) fn check_archive(c: &Connection) -> Result<(), AppError> {

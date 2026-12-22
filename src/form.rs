@@ -14,6 +14,9 @@ pub enum Page {
     Home,
     Invoice,
     History,
+    Drafts,
+    Help,
+    About,
     Customers,
     Catalog,
     CustomerEditor,
@@ -27,21 +30,29 @@ pub enum Page {
 }
 use Page::*;
 use dualzone_garage_lib::services::directories::{self, Directory, Entry};
-pub const MENU: [(Page, &str); 11] = [
+pub const MENU: [(Page, &str); 10] = [
     (Home, "Pulpit"),
     (Invoice, "Nowa faktura"),
-    (History, "Historia i szkice"),
+    (History, "Faktury"),
+    (Drafts, "Wersje robocze"),
     (Customers, "Kontrahenci"),
     (Catalog, "Usługi i produkty"),
+    (Backup, "Kopie zapasowe"),
+    (Company, "Ustawienia"),
+    (Help, "Pomoc"),
+    (About, "O aplikacji"),
+];
+pub const SETTINGS: [(Page, &str); 5] = [
     (Company, "Dane firmy"),
     (Defaults, "Domyślne wartości"),
     (Series, "Numeracja"),
-    (Appearance, "Wygląd dokumentu"),
-    (Preferences, "Preferencje"),
-    (Backup, "Kopie zapasowe"),
+    (Appearance, "Wygląd dokumentów"),
+    (Preferences, "Personalizacja"),
 ];
-
 impl Page {
+    pub fn settings(self) -> bool {
+        SETTINGS.iter().any(|(page, _)| *page == self)
+    }
     pub fn parent(self) -> Page {
         match self {
             CustomerEditor => Customers,
@@ -70,7 +81,7 @@ impl Page {
                 ("name", "Nazwa"),
                 ("kind", "Rodzaj"),
                 ("unit", "Jednostka"),
-                ("price", "Cena jednostkowa"),
+                ("price", "Cena netto za jednostkę"),
                 ("tax_label", "Oznaczenie podatku"),
             ],
             Company => &[
@@ -110,7 +121,7 @@ impl Page {
                 ("footer", "Stopka"),
             ],
             Preferences => &[("theme", "Motyw"), ("density", "Odstępy")],
-            Home | Invoice | History | Backup => &[],
+            Home | Invoice | History | Drafts | Help | About | Backup => &[],
         }
     }
 }
@@ -149,7 +160,9 @@ fn initial(page: Page, s: &AppSettings) -> Value {
                 .unwrap_or_else(numbering::default_series),
         ),
         Preferences => serde_json::to_value(&s.preferences),
-        Home | Invoice | History | Backup | Customers | Catalog => Ok(Value::Null),
+        Home | Invoice | History | Drafts | Help | About | Backup | Customers | Catalog => {
+            Ok(Value::Null)
+        }
         CustomerEditor | ItemEditor => Ok(Value::Object(
             page.fields()
                 .iter()
@@ -194,6 +207,9 @@ pub struct Form {
     controls: Vec<Control>,
 }
 impl Form {
+    pub fn id(&self) -> Option<i64> {
+        self.id
+    }
     pub fn new(
         page: Page,
         s: &AppSettings,
@@ -201,6 +217,22 @@ impl Form {
         cx: &mut Context<crate::ui::Workspace>,
     ) -> Self {
         Self::from_values(page, None, initial(page, s), w, cx)
+    }
+    pub fn reset(&mut self, w: &mut Window, cx: &mut Context<crate::ui::Workspace>) {
+        let original = self.original.clone();
+        *self = Self::new(self.page, &AppSettings::default(), w, cx);
+        self.original = original;
+    }
+    pub fn duplicate(
+        id: i64,
+        entry: &Entry,
+        w: &mut Window,
+        cx: &mut Context<crate::ui::Workspace>,
+    ) -> Self {
+        let mut form = Self::edit(id, entry, w, cx);
+        form.id = None;
+        form.original = initial(form.page, &AppSettings::default());
+        form
     }
     pub fn edit(
         id: i64,
@@ -383,11 +415,14 @@ impl Form {
             CustomerEditor => directories::save(db, id, Entry::Customer(decode(data)?))?,
             ItemEditor => {
                 let mut data = data;
+                dualzone_garage_lib::services::calculation::tax_rate(
+                    data["tax_label"].as_str().unwrap_or_default(),
+                )?;
                 data["price_grosz"] =
                     directories::price(data["price"].as_str().unwrap_or_default())?.into();
                 directories::save(db, id, Entry::Item(decode(data)?))?;
             }
-            Home | Invoice | History | Customers | Catalog | Backup => {
+            Home | Invoice | History | Drafts | Help | About | Customers | Catalog | Backup => {
                 return Err(AppError::new(
                     "validation_error",
                     "Ten widok nie zawiera formularza do zapisania.",

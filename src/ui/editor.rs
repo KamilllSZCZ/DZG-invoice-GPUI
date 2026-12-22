@@ -1,12 +1,20 @@
 use super::*;
+use dualzone_garage_lib::services::invoices;
 use dualzone_garage_lib::{
     models::invoice::Draft,
     services::{
-        calculation::{Line, calculate, totals},
+        calculation::{Line, calculate, quantity, tax_rate, totals},
         directories::{self, Directory, Entry, display_price},
     },
 };
-use gpui_kit::component::input::InputState;
+use gpui_kit::component::{Disableable, Sizable, input::InputState};
+#[derive(Clone, Copy)]
+enum LineAction {
+    Up,
+    Down,
+    Duplicate,
+    Remove,
+}
 
 type Field = Entity<InputState>;
 fn input(value: String, w: &mut Window, cx: &mut Context<Workspace>) -> Field {
@@ -64,6 +72,7 @@ pub(super) struct Editor {
     fields: [Field; 13],
     lines: Vec<Position>,
     scroll: ScrollHandle,
+    pub(super) validate: bool,
 }
 impl Editor {
     pub fn new(id: Option<i64>, d: Draft, w: &mut Window, cx: &mut Context<Workspace>) -> Self {
@@ -95,6 +104,7 @@ impl Editor {
                 .map(|l| Position::new(l, w, cx))
                 .collect(),
             scroll: ScrollHandle::new(),
+            validate: false,
         }
     }
     pub fn data(&self, cx: &App) -> Draft {
@@ -139,6 +149,49 @@ impl Editor {
     fn add_line(&mut self, line: Line, w: &mut Window, cx: &mut Context<Workspace>) {
         self.lines.push(Position::new(line, w, cx));
         self.scroll.scroll_to_bottom();
+    }
+    fn set_buyer(
+        &mut self,
+        id: i64,
+        c: directories::Customer,
+        w: &mut Window,
+        cx: &mut Context<Workspace>,
+    ) {
+        self.customer = Some(id);
+        for (i, s) in [c.name, c.address, c.tax_id, c.email, c.phone]
+            .into_iter()
+            .enumerate()
+        {
+            self.fields[i] = input(s, w, cx);
+        }
+    }
+    fn edit_line(
+        &mut self,
+        i: usize,
+        id: EntityId,
+        action: LineAction,
+        w: &mut Window,
+        cx: &mut Context<Workspace>,
+    ) {
+        if self
+            .lines
+            .get(i)
+            .is_none_or(|l| l.fields[0].entity_id() != id)
+        {
+            return;
+        }
+        match action {
+            LineAction::Up if i > 0 => self.lines.swap(i - 1, i),
+            LineAction::Down if i + 1 < self.lines.len() => self.lines.swap(i, i + 1),
+            LineAction::Duplicate => {
+                let line = self.lines[i].data(cx);
+                self.lines.insert(i + 1, Position::new(line, w, cx));
+            }
+            LineAction::Remove => {
+                self.remove_line(i, id);
+            }
+            _ => (),
+        }
     }
     fn remove_line(&mut self, index: usize, id: EntityId) -> bool {
         if self
@@ -209,24 +262,38 @@ impl Workspace {
         };
         let view = cx.weak_entity();
         let items = std::rc::Rc::new(rows);
+        let search = cx.new(|cx| InputState::new(w, cx).placeholder("Szukaj w kartotece…"));
+        cx.subscribe_in(&search, w, |_, _, ev, w, cx| {
+            if matches!(ev, gpui_kit::component::input::InputEvent::Change) {
+                cx.notify();
+                w.refresh();
+            }
+        })
+        .detach();
         w.open_dialog(cx, move |dialog, w, cx| {
             let t = Theme::global(cx);
             let mut list = div()
                 .id("picker-list")
                 .overflow_y_scroll()
-                .max_h(w.viewport_size().height * 0.52)
+                .max_h(w.viewport_size().height * 0.44)
                 .flex()
                 .flex_col()
                 .text_size(px(BODY));
-            if items.is_empty() {
+            let query = search.read(cx).value();
+            let matches = items
+                .iter()
+                .enumerate()
+                .filter(|(_, (_, item))| item.matches(&query))
+                .collect::<Vec<_>>();
+            if matches.is_empty() {
                 list = list.child(empty(
                     t,
                     Glyph::BookUser,
-                    "Kartoteka jest pusta",
+                    "Brak pasujących wpisów",
                     "Możesz wpisać dane ręcznie.",
                 ));
             }
-            for (i, (_, item)) in items.iter().enumerate() {
+            for (i, (_, item)) in matches {
                 let detail = match item {
                     Entry::Customer(c) => format!("{}   {}", c.tax_id, c.address),
                     Entry::Item(a) => format!(
@@ -269,16 +336,7 @@ impl Workspace {
                                         return;
                                     };
                                     match item {
-                                        Entry::Customer(c) => {
-                                            ed.customer = Some(id);
-                                            for (index, s) in
-                                                [c.name, c.address, c.tax_id, c.email, c.phone]
-                                                    .into_iter()
-                                                    .enumerate()
-                                            {
-                                                ed.fields[index] = input(s, w, cx)
-                                            }
-                                        }
+                                        Entry::Customer(c) => ed.set_buyer(id, c, w, cx),
                                         Entry::Item(a) => ed.add_line(
                                             Line {
                                                 name: a.name,
@@ -301,6 +359,7 @@ impl Workspace {
             dialog
                 .title(heading().child(title))
                 .w(px(560.))
+                .child(search_input(&search, "Szukaj w kartotece", t))
                 .child(list)
                 .footer(
                     button("close-picker", "Wróć do formularza", false)
@@ -308,55 +367,226 @@ impl Workspace {
                 )
         });
     }
-    pub(super) fn invoice_panel(&self, mut p: Stateful<Div>, cx: &Context<Self>) -> Stateful<Div> {
+    fn store_buyer(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let Some(ed) = &self.editor else { return };
+        let buyer = ed.data(cx).buyer;
+        let entry = Entry::Customer(buyer.clone());
+        if let Err(e) = entry.validate() {
+            return self.fail(e, cx);
+        }
+        if self
+            .buyers
+            .iter()
+            .any(|(_, v)| matches!(v,Entry::Customer(c) if directories::similar(&buyer,c)))
+        {
+            return self.fail(AppError::new("directory_error","Podobny kontrahent już istnieje. Sprawdź propozycje lub wybierz go z kartoteki."),cx);
+        }
+        self.operation(
+            w,
+            cx,
+            move |db| {
+                let id = directories::save_entry(db, None, entry.clone())?;
+                Ok((id, entry))
+            },
+            |v, (id, entry), _, _| {
+                if let Some(ed) = &mut v.editor {
+                    ed.customer = Some(id);
+                }
+                v.buyers.push((id, entry));
+                v.error = false;
+                v.notice = "Zapisano kontrahenta w kartotece.".into();
+            },
+        );
+    }
+    pub(super) fn invoice_panel(
+        &self,
+        mut p: Stateful<Div>,
+        narrow: bool,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
         let Some(ed) = &self.editor else { return p };
         let f = &ed.fields;
         let t = Theme::global(cx);
-        let date = |label, f| labelled(label, cx).child(date_picker(f, label, cx));
-        p = p
-            .track_scroll(&ed.scroll)
-            .child(row().child(heading().child("Nabywca")).child(self.pick(
-                Directory::Customers,
-                "Z kartoteki",
-                cx,
-            )))
+        let data = ed.data(cx);
+        let errors = invoices::field_errors(&data);
+        let error = |msg: &'static str| caption(t).text_color(t.danger_foreground).child(msg);
+        let control = |i: usize, label: &'static str| {
+            let mut field = labelled(label, cx);
+            if (5..=7).contains(&i) {
+                field = field.child(date_picker(&f[i], label, cx));
+            } else {
+                field = field.child(text_input(&f[i], label, None, cx));
+            }
+            if let Some(message) = errors[i]
+                && ed.validate
+            {
+                field = field.child(error(message));
+            }
+            field
+        };
+        let company = &self.saved.company;
+        let mut seller = card(t)
+            .p_4()
+            .gap_2()
             .child(
                 row()
-                    .child(field("Nazwa", &f[0], None, cx))
-                    .child(field("Adres", &f[1], None, cx)),
+                    .child(icon(Glyph::Building2, 18., t.link))
+                    .child(heading().child("Sprzedawca")),
             )
             .child(
-                row()
-                    .child(field("NIP", &f[2], None, cx))
-                    .child(field("E-mail", &f[3], None, cx))
-                    .child(field("Telefon", &f[4], None, cx)),
+                div()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(company.name.clone().unwrap_or_default()),
             )
-            .child(heading().child("Dokument"))
+            .child(caption(t).child(company.address.clone().unwrap_or_default()));
+        if let Some(nip) = &company.tax_id {
+            seller = seller.child(caption(t).child(format!("NIP  {nip}")));
+        }
+        if [&company.name, &company.address]
+            .iter()
+            .any(|v| v.as_deref().is_none_or(|s| s.trim().is_empty()))
+        {
+            seller = seller
+                .child(error("Uzupełnij dane firmy przed wystawieniem."))
+                .child(
+                    button("seller", "Dane firmy", false)
+                        .on_click(cx.listener(|v, _, w, cx| v.jump(Page::Company, w, cx))),
+                );
+        }
+        let mut buyer = card(t)
+            .p_4()
+            .gap_3()
             .child(
                 row()
-                    .child(date("Data wystawienia", &f[5]))
-                    .child(date("Data sprzedaży", &f[6]))
-                    .child(date("Termin płatności", &f[7])),
-            )
-            .child(
-                row()
-                    .child(field("Metoda płatności", &f[8], None, cx))
-                    .child(field("Waluta", &f[9], None, cx))
-                    .child(field("Miejsce wystawienia", &f[10], None, cx)),
-            )
-            .child(
-                row()
-                    .child(field("Status VAT sprzedawcy", &f[11], None, cx))
-                    .child(field("Uwagi", &f[12], None, cx)),
-            )
-            .child(
-                row()
-                    .child(heading().child("Pozycje"))
-                    .child(self.pick(Directory::Catalog, "Z katalogu", cx))
+                    .flex_wrap()
+                    .child(heading().child("Nabywca"))
+                    .child(div().flex_1())
+                    .child(self.pick(Directory::Customers, "Z kartoteki", cx).small())
                     .child(
-                        button("add-line", "Dodaj pozycję", false).on_click(cx.listener(
-                            |v, _, w, cx| {
-                                let Some(ed) = v.editor.as_mut() else { return };
+                        button("store-buyer", "Dodaj do kartoteki", false)
+                            .small()
+                            .disabled(
+                                self.loading
+                                    || data.buyer.name.trim().is_empty()
+                                    || ed.customer.is_some(),
+                            )
+                            .on_click(cx.listener(|v, _, w, cx| v.store_buyer(w, cx))),
+                    ),
+            )
+            .child(row().child(control(0, "Nazwa")).child(control(2, "NIP")));
+        if ed.customer.is_none() {
+            let q = if data.buyer.name.trim().is_empty() {
+                data.buyer.tax_id.trim()
+            } else {
+                data.buyer.name.trim()
+            };
+            if !q.is_empty() {
+                for (id, entry) in self
+                    .buyers
+                    .iter()
+                    .filter(|(_, e)| {
+                        e.matches(q)
+                            || matches!(e,Entry::Customer(c) if directories::similar(c,&data.buyer))
+                    })
+                    .take(4)
+                {
+                    let Entry::Customer(c) = entry else { continue };
+                    let id = *id;
+                    let c = c.clone();
+                    buyer = buyer.child(
+                        row()
+                            .child(
+                                caption(t)
+                                    .flex_1()
+                                    .truncate()
+                                    .child(format!("{}   {}   {}", c.name, c.tax_id, c.address)),
+                            )
+                            .child(
+                                button(("suggestion", id as usize), "Wybierz", false)
+                                    .small()
+                                    .on_click(cx.listener(move |v, _, w, cx| {
+                                        if let Some(ed) = &mut v.editor {
+                                            ed.set_buyer(id, c.clone(), w, cx);
+                                            v.changed(cx);
+                                        }
+                                    })),
+                            ),
+                    );
+                }
+            }
+        } else {
+            buyer = buyer.child(
+                row()
+                    .child(
+                        caption(t)
+                            .text_color(t.success_foreground)
+                            .child("Powiązano z kartoteką"),
+                    )
+                    .child(button("unlink", "Odłącz", false).small().ghost().on_click(
+                        cx.listener(|v, _, _, cx| {
+                            if let Some(ed) = &mut v.editor {
+                                ed.customer = None;
+                                v.changed(cx)
+                            }
+                        }),
+                    )),
+            );
+        }
+        buyer = buyer.child(row().child(control(1, "Adres"))).child(
+            row()
+                .child(control(3, "E-mail"))
+                .child(control(4, "Telefon")),
+        );
+        let parties = if narrow {
+            div()
+                .flex()
+                .flex_none()
+                .flex_col()
+                .gap_3()
+                .child(seller)
+                .child(buyer)
+        } else {
+            div()
+                .flex()
+                .flex_none()
+                .gap_3()
+                .child(seller.w(px(238.)))
+                .child(buyer.flex_1())
+        };
+        p = p.track_scroll(&ed.scroll).child(parties).child(
+            card(t)
+                .p_4()
+                .gap_3()
+                .child(heading().child("Dokument i płatność"))
+                .child(
+                    row()
+                        .child(control(5, "Data wystawienia"))
+                        .child(control(6, "Data sprzedaży"))
+                        .child(control(7, "Termin płatności")),
+                )
+                .child(
+                    row()
+                        .child(control(8, "Metoda płatności"))
+                        .child(control(9, "Waluta"))
+                        .child(control(10, "Miejsce wystawienia")),
+                )
+                .child(
+                    row()
+                        .child(control(11, "Status VAT sprzedawcy"))
+                        .child(control(12, "Uwagi")),
+                ),
+        );
+        let mut table = card(t).child(
+            row()
+                .p_3()
+                .child(heading().child("Pozycje"))
+                .child(div().flex_1())
+                .child(self.pick(Directory::Catalog, "Z katalogu", cx))
+                .child(
+                    button("add-line", "Dodaj pozycję", false)
+                        .icon(Glyph::Plus)
+                        .on_click(cx.listener(|v, _, w, cx| {
+                            if let Some(ed) = &mut v.editor {
                                 ed.add_line(
                                     Line {
                                         quantity: "1".into(),
@@ -366,50 +596,133 @@ impl Workspace {
                                     cx,
                                 );
                                 v.changed(cx);
-                            },
-                        )),
-                    ),
+                            }
+                        })),
+                ),
+        );
+        if ed.lines.is_empty() {
+            table = table.child(
+                caption(t)
+                    .px_4()
+                    .pb_4()
+                    .when(ed.validate, |d| d.text_color(t.danger_foreground))
+                    .child("Dodaj pozycję ręcznie lub wybierz ją z katalogu."),
             );
+        }
         for (i, l) in ed.lines.iter().enumerate() {
             let [name, unit, qty, price, tax] = &l.fields;
-            let line_id = name.entity_id();
-            let gross = calculate(&l.data(cx))
-                .map(|r| format!("Brutto   {}", display_price(r.amounts.gross)))
-                .unwrap_or_default();
-            p =
-                p.child(
-                    div()
-                        .flex_none()
-                        .flex()
-                        .flex_col()
-                        .gap_2()
-                        .border_t_1()
-                        .border_color(t.border)
-                        .pt_3()
-                        .child(
-                            row()
-                                .child(field("Nazwa pozycji", name, None, cx))
-                                .child(gross)
-                                .child(destructive(("remove-line", i), "Usuń").on_click(
-                                    cx.listener(move |v, _, _, cx| {
-                                        if let Some(ed) = &mut v.editor
-                                            && ed.remove_line(i, line_id)
-                                        {
-                                            v.changed(cx)
-                                        }
-                                    }),
-                                )),
-                        )
-                        .child(
-                            row()
-                                .child(field("Jednostka", unit, None, cx))
-                                .child(field("Ilość", qty, Some(Numeric::Quantity), cx))
-                                .child(field("Cena netto", price, Some(Numeric::Price), cx))
-                                .child(field("VAT % / zw / np", tax, None, cx)),
-                        ),
+            let id = name.entity_id();
+            let line = &data.lines[i];
+            let calculated = calculate(line);
+            let mut actions = row().gap_1();
+            for (hint, glyph, action, disabled) in [
+                ("Przenieś wyżej", Glyph::ArrowUp, LineAction::Up, i == 0),
+                (
+                    "Przenieś niżej",
+                    Glyph::ArrowDown,
+                    LineAction::Down,
+                    i + 1 == ed.lines.len(),
+                ),
+                (
+                    "Duplikuj pozycję",
+                    Glyph::Copy,
+                    LineAction::Duplicate,
+                    false,
+                ),
+                ("Usuń pozycję", Glyph::X, LineAction::Remove, false),
+            ] {
+                actions = actions.child(
+                    tool((hint, i), glyph, hint)
+                        .small()
+                        .disabled(disabled)
+                        .when(matches!(action, LineAction::Remove), |b| {
+                            b.text_color(t.danger_foreground)
+                        })
+                        .on_click(cx.listener(move |v, _, w, cx| {
+                            if let Some(ed) = &mut v.editor {
+                                ed.edit_line(i, id, action, w, cx);
+                                v.changed(cx);
+                            }
+                        })),
                 );
+            }
+            let labelled_field = |label, input: &Field, kind, invalid: bool, hint: &'static str| {
+                let control = field(label, input, kind, cx);
+                if ed.validate && invalid {
+                    control.child(error(hint))
+                } else {
+                    control
+                }
+            };
+            let mut block = div()
+                .flex()
+                .flex_col()
+                .flex_none()
+                .p_3()
+                .gap_2()
+                .border_t_1()
+                .border_color(t.border)
+                .child(
+                    row()
+                        .child(caption(t).child(format!("{:02}", i + 1)))
+                        .child(labelled_field(
+                            "Nazwa pozycji",
+                            name,
+                            None,
+                            line.name.trim().is_empty(),
+                            "Wpisz nazwę.",
+                        ))
+                        .child(actions),
+                )
+                .child(
+                    row()
+                        .child(labelled_field(
+                            "Jednostka",
+                            unit,
+                            None,
+                            line.unit.trim().is_empty(),
+                            "Podaj jednostkę.",
+                        ))
+                        .child(labelled_field(
+                            "Ilość",
+                            qty,
+                            Some(Numeric::Quantity),
+                            quantity(&line.quantity).is_err(),
+                            "Podaj ilość większą od zera.",
+                        ))
+                        .child(labelled_field(
+                            "Cena netto",
+                            price,
+                            Some(Numeric::Price),
+                            directories::price(&line.net_price).is_err(),
+                            "Sprawdź cenę netto.",
+                        ))
+                        .child(labelled_field(
+                            "VAT % / zw / np",
+                            tax,
+                            None,
+                            tax_rate(&line.tax).is_err(),
+                            "Od 0 do 100%, zw lub np.",
+                        )),
+                );
+            match calculated {
+                Ok(calc) => {
+                    block = block.child(caption(t).text_right().child(format!(
+                        "Netto {}     VAT {}     Brutto {} {}",
+                        display_price(calc.amounts.net),
+                        display_price(calc.amounts.vat),
+                        display_price(calc.amounts.gross),
+                        data.currency
+                    )))
+                }
+                Err(e) if ed.validate => {
+                    block = block.child(caption(t).text_color(t.danger_foreground).child(e.message))
+                }
+                _ => (),
+            }
+            table = table.child(block);
         }
-        p
+        p.child(table)
     }
 }
 
@@ -422,6 +735,13 @@ pub(super) fn exercise_focused_dialog(view: &Entity<Workspace>, w: &mut Window, 
             ed.add_line(Line::default(), w, cx);
         }
         let first = ed.lines[0].fields[0].entity_id();
+        ed.edit_line(0, first, LineAction::Duplicate, w, cx);
+        let copy = ed.lines[1].fields[0].entity_id();
+        assert_ne!(first, copy);
+        ed.edit_line(1, copy, LineAction::Up, w, cx);
+        assert_eq!(ed.lines[0].fields[0].entity_id(), copy);
+        ed.edit_line(0, copy, LineAction::Down, w, cx);
+        ed.edit_line(1, copy, LineAction::Remove, w, cx);
         assert!(ed.remove_line(0, first));
         assert!(!ed.remove_line(0, first));
         assert_eq!(ed.lines.len(), 6);

@@ -1,10 +1,28 @@
 use super::*;
+use gpui_kit::component::Sizable;
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+enum Column {
+    #[default]
+    Name,
+    Unit,
+    Price,
+    Tax,
+}
+struct Details {
+    id: i64,
+    page: usize,
+    documents: register::Results,
+}
 use dualzone_garage_lib::services::directories::{self, Directory, Entry};
 use gpui_kit::component::input::InputState;
 
 pub(super) struct DirectoryList {
     query: Entity<InputState>,
     page: usize,
+    kind: &'static str,
+    sort: Column,
+    ascending: bool,
+    details: Option<Details>,
     rows: Vec<(i64, Entry)>,
 }
 
@@ -28,6 +46,10 @@ impl DirectoryList {
         .detach();
         Self {
             query,
+            kind: "",
+            sort: Column::Name,
+            ascending: true,
+            details: None,
             rows: vec![],
             page: 0,
         }
@@ -48,20 +70,194 @@ impl Workspace {
         }
         self.form = Form::new(page, &self.saved, w, cx);
         self.change_document_page(page, w, cx);
+        if matches!(page, Page::Invoice | Page::CustomerEditor) {
+            self.buyers.clear();
+            self.query(
+                cx,
+                |db| directories::list(db, Directory::Customers, ""),
+                |v, data| v.buyers = data,
+            );
+        }
+        if page == Page::Series {
+            self.refresh_series(cx);
+        }
+        if page == Page::Backup {
+            self.query(
+                cx,
+                |db| Ok(backup::last_export(db)),
+                |v, stamp| v.last_export = stamp,
+            );
+        }
         if let Some(dir) = page.directory() {
             self.search(dir, cx)
         }
     }
     fn search(&mut self, dir: Directory, cx: &mut Context<Self>) {
         self.list.rows.clear();
+        self.list.details = None;
         self.list.page = 0;
         self.page_scroll.set_offset(Point::default());
         let query = self.list.query.read(cx).value().to_string();
         self.query(
             cx,
-            move |db| directories::list(db, dir, &query),
+            {
+                let (kind, sort, ascending) = (self.list.kind, self.list.sort, self.list.ascending);
+                move |db| {
+                    let mut rows = directories::list(db, dir, &query)?;
+                    if !kind.is_empty() {
+                        rows.retain(|(_, entry)| matches!(entry,Entry::Item(i) if i.kind==kind));
+                    }
+                    rows.sort_by(|(_, a), (_, b)| {
+                        let order = match (sort, a, b) {
+                            (Column::Price, Entry::Item(x), Entry::Item(y)) => {
+                                x.price_grosz.cmp(&y.price_grosz)
+                            }
+                            (Column::Tax, Entry::Item(x), Entry::Item(y)) => {
+                                x.tax_label.cmp(&y.tax_label)
+                            }
+                            (Column::Unit, Entry::Item(x), Entry::Item(y)) => x.unit.cmp(&y.unit),
+                            _ => a.name().to_lowercase().cmp(&b.name().to_lowercase()),
+                        };
+                        if ascending { order } else { order.reverse() }
+                    });
+                    Ok(rows)
+                }
+            },
             |v, rows| v.list.rows = rows,
         );
+    }
+    pub(super) fn similar_customer(&self, cx: &App) -> Option<&str> {
+        if self.form.page != Page::CustomerEditor {
+            return None;
+        }
+        let data = serde_json::from_value(self.form.draft(cx).ok()?).ok()?;
+        self.buyers.iter().find_map(|(id, e)| match e {
+            Entry::Customer(c) if Some(*id) != self.form.id() && directories::similar(&data, c) => {
+                Some(c.name.as_str())
+            }
+            _ => None,
+        })
+    }
+    fn customer_details(&mut self, id: i64, page: usize, cx: &mut Context<Self>) {
+        self.page_scroll.set_offset(Point::default());
+        self.query(
+            cx,
+            move |db| {
+                register::search(
+                    db,
+                    &register::Filter {
+                        customer_id: Some(id),
+                        ..Default::default()
+                    },
+                    page,
+                    PAGE_SIZE,
+                )
+            },
+            move |v, documents| {
+                v.list.details = Some(Details {
+                    id,
+                    page,
+                    documents,
+                })
+            },
+        );
+    }
+    fn details_panel(
+        &self,
+        panel: Stateful<Div>,
+        d: &Details,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
+        let id = d.id;
+        let t = Theme::global(cx);
+        let Some((_, Entry::Customer(c))) = self.list.rows.iter().find(|row| row.0 == id) else {
+            return panel;
+        };
+        let mut info = card(t).p_4().gap_2().child(
+            div()
+                .flex()
+                .justify_between()
+                .items_center()
+                .child(heading().child(c.name.clone()))
+                .child(
+                    button("all-customers", "Wróć do listy", false).on_click(cx.listener(
+                        |v, _, _, cx| {
+                            v.list.details = None;
+                            cx.notify();
+                        },
+                    )),
+                ),
+        );
+        for (label, value) in [
+            ("NIP", &c.tax_id),
+            ("Adres", &c.address),
+            ("E-mail", &c.email),
+            ("Telefon", &c.phone),
+        ] {
+            info = info.child(
+                div()
+                    .flex()
+                    .gap_3()
+                    .child(caption(t).w_20().child(label))
+                    .child(if value.is_empty() {
+                        "—".to_owned()
+                    } else {
+                        value.clone()
+                    }),
+            );
+        }
+        let count = d.documents.count;
+        info=info.child(heading().child(format!("Powiązane dokumenty ({count})"))).child(caption(t).child(if count>0{"Powiązanego kontrahenta nie można usunąć. Edycja danych nie zmieni wystawionych faktur."}else{"Nie ma faktur ani szkiców przypisanych do tego wpisu."}));
+        for doc in &d.documents.rows {
+            let key = doc.id;
+            let issued = doc.number.is_some();
+            info = info.child(
+                table_row(t)
+                    .child(
+                        div().flex_1().child(
+                            doc.number
+                                .clone()
+                                .unwrap_or_else(|| format!("Szkic #{key}")),
+                        ),
+                    )
+                    .child(doc.date.clone())
+                    .child(
+                        doc.gross
+                            .map(|n| format!("{} {}", directories::display_price(n), doc.currency))
+                            .unwrap_or_default(),
+                    )
+                    .child(
+                        button(
+                            ("view-document", key as usize),
+                            if issued { "Podgląd" } else { "Edytuj" },
+                            false,
+                        )
+                        .small()
+                        .on_click(
+                            cx.listener(move |v, _, w, cx| v.open_document(key, issued, w, cx)),
+                        ),
+                    ),
+            );
+        }
+        panel.child(info).child(pagination(
+            count,
+            d.page,
+            move |v, page, cx| v.customer_details(id, page, cx),
+            cx,
+        ))
+    }
+    fn edit_entry(&mut self, id: i64, duplicate: bool, w: &mut Window, cx: &mut Context<Self>) {
+        let Some((_, entry)) = self.list.rows.iter().find(|row| row.0 == id).cloned() else {
+            return;
+        };
+        let form = if duplicate {
+            Form::duplicate(id, &entry, w, cx)
+        } else {
+            Form::edit(id, &entry, w, cx)
+        };
+        self.navigate(form.page, w, cx);
+        self.form = form;
+        cx.notify();
     }
     pub(super) fn directory_panel(
         &self,
@@ -74,6 +270,9 @@ impl Workspace {
             Directory::Customers => (Page::CustomerEditor, "Dodaj kontrahenta"),
             Directory::Catalog => (Page::ItemEditor, "Dodaj pozycję"),
         };
+        if let Some(details) = &self.list.details {
+            return self.details_panel(panel, details, cx);
+        }
         let mut panel = panel.child(
             div()
                 .flex()
@@ -101,6 +300,27 @@ impl Workspace {
                         })),
                 ),
         );
+        if dir == Directory::Catalog {
+            let mut kinds = tabs(t);
+            for (i, (kind, label)) in [
+                ("", "Wszystkie"),
+                ("service", "Usługi"),
+                ("product", "Produkty"),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                kinds = kinds.child(
+                    tab(("kind-filter", i), label, self.list.kind == kind, t).on_click(
+                        cx.listener(move |v, _, _, cx| {
+                            v.list.kind = kind;
+                            v.search(dir, cx);
+                        }),
+                    ),
+                );
+            }
+            panel = panel.child(kinds);
+        }
         if self.loading {
             return panel.child(loading(t, "Wczytywanie kartoteki…"));
         }
@@ -116,65 +336,105 @@ impl Workspace {
                 "Dodaj wpis lub zmień wyszukiwaną frazę.",
             ));
         }
-        let mut table = card(t).child(
-            table_header(t)
-                .justify_between()
-                .child(if editor == Page::CustomerEditor {
-                    "Kontrahent"
-                } else {
-                    "Usługa lub produkt"
-                })
-                .child("Działania"),
-        );
+        let mut head = table_header(t);
+        let mut columns = vec![(Column::Name, "Nazwa", 0.)];
+        if dir == Directory::Catalog {
+            columns.extend([
+                (Column::Unit, "J.m.", 62.),
+                (Column::Tax, "VAT", 67.),
+                (Column::Price, "Netto", 88.),
+            ]);
+        }
+        for (i, (col, label, width)) in columns.into_iter().enumerate() {
+            let mark = if self.list.sort != col {
+                ""
+            } else if self.list.ascending {
+                " ↑"
+            } else {
+                " ↓"
+            };
+            let cell = if i == 0 {
+                div().flex().flex_1().min_w_0()
+            } else {
+                div().flex().w(px(width)).flex_none()
+            };
+            head = head.child(
+                cell.child(
+                    Button::new(("col", i))
+                        .label(format!("{label}{mark}"))
+                        .ghost()
+                        .px_1()
+                        .when(self.list.sort == col, |b| b.text_color(t.ring))
+                        .tab_stop(true)
+                        .small()
+                        .on_click(cx.listener(move |v, _, _, cx| {
+                            v.list.ascending = v.list.sort != col || !v.list.ascending;
+                            v.list.sort = col;
+                            v.search(dir, cx);
+                        })),
+                ),
+            );
+        }
+        if dir == Directory::Customers {
+            head = head.child(div().flex_1().child("Kontakt"));
+        }
+        head = head.child(div().w(px(171.)).text_right().child("Działania"));
+        let mut table = card(t).child(head);
         for (index, (id, entry)) in page_rows(self.list.rows.iter(), self.list.page) {
             let id = *id;
-            let detail = match entry {
-                Entry::Customer(v) => [v.tax_id.as_str(), &v.address, &v.email, &v.phone]
-                    .into_iter()
-                    .filter(|s| !s.is_empty())
-                    .collect::<Vec<_>>()
-                    .join("   •   "),
-                Entry::Item(v) => format!(
-                    "{}   •   {} / {}   •   {}",
-                    if v.kind == "service" {
-                        "Usługa"
+            let name = div().flex_1().min_w_0().child(
+                div()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(entry.name().to_owned()),
+            );
+            let row = match entry {
+                Entry::Customer(c) => table_row(t)
+                    .child(name.child(caption(t).child(if c.tax_id.is_empty() {
+                        "Brak NIP".into()
                     } else {
-                        "Produkt"
-                    },
-                    directories::display_price(v.price_grosz),
-                    v.unit,
-                    v.tax_label
-                ),
-            };
-            table = table.child(
-                table_row(t)
+                        format!("NIP {}", c.tax_id)
+                    })))
                     .child(
                         div()
                             .flex_1()
                             .min_w_0()
-                            .child(
-                                div()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .child(entry.name().to_owned()),
-                            )
-                            .child(caption(t).child(detail)),
+                            .child(c.email.clone())
+                            .child(caption(t).child(c.phone.clone())),
                     )
                     .child(
-                        button(("edit", index), "Edytuj", false).on_click(cx.listener(
-                            move |this, _, w, cx| {
-                                if let Some((_, entry)) = this.list.rows.iter().find(|r| r.0 == id)
-                                {
-                                    this.page_scroll = ScrollHandle::new();
-                                    this.form = Form::edit(id, entry, w, cx);
-                                    this.invalidate_query();
-                                    this.notice.clear();
-                                    cx.notify();
-                                }
-                            },
-                        )),
+                        tool(("details", index), Glyph::ArrowUpRight, "Dane i dokumenty").on_click(
+                            cx.listener(move |v, _, _, cx| v.customer_details(id, 0, cx)),
+                        ),
+                    ),
+                Entry::Item(i) => table_row(t)
+                    .child(name.child(caption(t).child(if i.kind == "service" {
+                        "Usługa"
+                    } else {
+                        "Produkt"
+                    })))
+                    .child(div().w(px(62.)).child(i.unit.clone()))
+                    .child(div().w(px(67.)).child(i.tax_label.clone()))
+                    .child(
+                        div()
+                            .w(px(88.))
+                            .child(directories::display_price(i.price_grosz)),
                     )
-                    .child(destructive(("delete", index), "Usuń").on_click(cx.listener(
-                        move |this, _, w, cx| {
+                    .child(
+                        tool(("copy-item", index), Glyph::Copy, "Duplikuj pozycję").on_click(
+                            cx.listener(move |v, _, w, cx| v.edit_entry(id, true, w, cx)),
+                        ),
+                    ),
+            };
+            table = table.child(
+                row.child(
+                    button(("edit", index), "Edytuj", false)
+                        .small()
+                        .on_click(cx.listener(move |v, _, w, cx| v.edit_entry(id, false, w, cx))),
+                )
+                .child(
+                    destructive(("delete", index), "Usuń")
+                        .small()
+                        .on_click(cx.listener(move |this, _, w, cx| {
                             let Some((_, entry)) = this.list.rows.iter().find(|r| r.0 == id) else {
                                 return;
                             };
@@ -195,8 +455,8 @@ impl Workspace {
                                     )
                                 },
                             );
-                        },
-                    ))),
+                        })),
+                ),
             );
         }
         panel = panel.child(table);
@@ -204,7 +464,7 @@ impl Workspace {
             panel = panel.child(pagination(
                 self.list.rows.len(),
                 self.list.page,
-                |v, page| {
+                |v, page, _| {
                     v.list.page = page;
                     v.page_scroll.set_offset(Point::default());
                 },

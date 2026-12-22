@@ -146,7 +146,31 @@ fn candidate(
         return Err(invalid("issue_date", "Nieprawidłowy rok lub miesiąc."));
     }
     let (s, last_period) = read_series(c, key)?;
-    validate_series(&s)?;
+    render_candidate(c, &s, last_period, year, month)
+}
+
+pub fn preview_series(
+    db: &DatabaseState,
+    s: &NumberingSeriesSettings,
+) -> Result<NumberPreview, AppError> {
+    supported(&s.document_type)?;
+    db.with_connection(|c| {
+        let (old, last) = read_series(c, &s.document_type)?;
+        let last = last
+            .filter(|_| old.reset_policy == s.reset_policy && old.next_counter == s.next_counter);
+        let date = jiff::Zoned::now().date();
+        render_candidate(c, s, last, date.year() as u16, date.month() as u8)
+    })
+}
+fn render_candidate(
+    c: &Connection,
+    s: &NumberingSeriesSettings,
+    last_period: Option<String>,
+    year: u16,
+    month: u8,
+) -> Result<NumberPreview, AppError> {
+    let key = &s.document_type;
+    validate_series(s)?;
     let period = match s.reset_policy.unwrap_or(NumberResetPolicy::Never) {
         NumberResetPolicy::Yearly => format!("{year:04}"),
         NumberResetPolicy::Monthly => format!("{year:04}-{month:02}"),

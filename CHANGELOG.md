@@ -1,5 +1,22 @@
 # Dual Zone Garage — historia zmian
 
+## 0.5.0 — przebudowa widoków GPUI — 22 grudnia 2026
+
+Wydanie testowe dla Windows x64. **Przed aktualizacją zamknij aplikację i skopiuj [cały profil](README.md#dane-i-kopie-zapasowe)**. Migracja 5 zapisuje kolejność edycji szkiców i wystawiania dokumentów. Starsza aplikacja nie otworzy zaktualizowanej bazy.
+
+### Codzienna praca
+
+- Pogrupowane menu, osobne listy faktur i szkiców, pomoc oraz informacje o aplikacji.
+- Pulpit z wyborem okresu, rozliczeniem każdej waluty osobno, ostatnimi fakturami, szkicami i datą eksportu kopii ZIP.
+- Podpowiedzi i zapis nabywcy w edytorze, wyszukiwanie w katalogu, duplikowanie i przesuwanie pozycji, błędy przy polach oraz podgląd przed wystawieniem.
+- Sortowanie i filtrowanie dokumentów, szybki eksport PDF, druk oraz tworzenie szkicu z wystawionej faktury.
+
+### Kartoteki i ustawienia
+
+- Szczegóły kontrahenta z historią dokumentów, walidacją i ostrzeżeniem o możliwym duplikacie.
+- Filtry usług i produktów, sortowanie według ceny netto, jednostki, podatku i nazwy oraz duplikowanie wpisów.
+- Pięć sekcji ustawień, podgląd numeracji podczas edycji, wzór z danymi firmy i przywracanie domyślnych wartości wybranej sekcji.
+
 ## 0.4.0 — wspólne komponenty GPUI — 22 grudnia 2026
 
 Wydanie testowe dla Windows x64. Schemat SQLite pozostaje w wersji 4.

@@ -1,12 +1,13 @@
 use crate::errors::AppError;
 use rusqlite::Connection;
 
-pub(crate) const LATEST_VERSION: u32 = 4;
+pub(crate) const LATEST_VERSION: u32 = 5;
 const MIGRATIONS: &[(i64, &str)] = &[
     (1, include_str!("../../migrations/0001_settings.sql")),
     (2, include_str!("../../migrations/0002_numbering.sql")),
     (3, include_str!("../../migrations/0003_directories.sql")),
     (4, include_str!("../../migrations/0004_invoices.sql")),
+    (5, include_str!("../../migrations/0005_document_order.sql")),
 ];
 
 pub(crate) fn run(connection: &mut Connection) -> Result<(), AppError> {
@@ -48,6 +49,41 @@ mod tests {
         let error = super::run(&mut connection).unwrap_err();
 
         assert_eq!(error.code, "unsupported_schema_version");
+    }
+
+    #[test]
+    fn version_four_profile_and_archive_keep_the_original_draft() {
+        use crate::{
+            models::invoice::Draft,
+            services::{backup, invoices},
+        };
+        let temp = tempfile::tempdir().unwrap();
+        let profile = temp.path().join("old");
+        let archive = temp.path().join("old.zip");
+        let db = DatabaseState::open(profile.clone()).unwrap();
+        let draft = Draft::default();
+        let json = serde_json::to_string(&draft).unwrap();
+        db.with_connection(|c| {
+            c.execute_batch("DROP TABLE invoices;")?;
+            c.execute_batch(super::MIGRATIONS[3].1)?;
+            c.pragma_update(None, "user_version", 4)?;
+            c.execute(
+                "INSERT INTO invoices(customer,issue_date,currency,snapshot) VALUES('','','',?1)",
+                [json],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        let zip = backup::create_backup(&db, archive.clone()).unwrap();
+        assert_eq!(zip.schema_version, 4);
+        drop(db);
+        let db = DatabaseState::open(profile).unwrap();
+        assert_eq!(invoices::draft(&db, 1).unwrap(), draft);
+        invoices::delete_draft(&db, 1).unwrap();
+        let restored = backup::restore_backup(&db, archive, true, &zip.fingerprint).unwrap();
+        assert_eq!(restored.restored_schema_version, super::LATEST_VERSION);
+        assert_eq!(invoices::draft(&db, 1).unwrap(), draft);
+        invoices::save(&db, Some(1), &draft).unwrap();
     }
 
     #[test]

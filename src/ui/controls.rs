@@ -103,7 +103,11 @@ pub(super) fn select(
         .iter()
         .find(|(value, _)| *value == current)
         .map(|(_, label)| *label)
-        .unwrap_or("Wybierz…");
+        .unwrap_or(if key == "template" && current.is_empty() {
+            "Klasyczny"
+        } else {
+            "Wybierz…"
+        });
     let view = cx.weak_entity();
     button(("option", index), label, false)
         .dropdown_caret(true)
@@ -285,7 +289,7 @@ pub(super) fn page_rows<T>(
 pub(super) fn pagination(
     count: usize,
     page: usize,
-    change: impl Fn(&mut Workspace, usize) + Copy + 'static,
+    change: impl Fn(&mut Workspace, usize, &mut Context<Workspace>) + Copy + 'static,
     cx: &Context<Workspace>,
 ) -> Div {
     let pages = count.div_ceil(PAGE_SIZE);
@@ -315,7 +319,7 @@ pub(super) fn pagination(
                 .disabled(next.is_none())
                 .on_click(cx.listener(move |v, _, _, cx| {
                     if let Some(next) = next {
-                        change(v, next);
+                        change(v, next, cx);
                         cx.notify()
                     }
                 })),

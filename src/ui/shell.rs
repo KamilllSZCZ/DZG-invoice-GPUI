@@ -9,10 +9,13 @@ fn glyph(page: Page) -> Glyph {
     match page {
         Page::Home => Glyph::LayoutDashboard,
         Page::Invoice => Glyph::FilePlus,
-        Page::History => Glyph::FileClock,
+        Page::History => Glyph::ReceiptText,
+        Page::Drafts => Glyph::FilePenLine,
+        Page::Help => Glyph::BookOpen,
+        Page::About => Glyph::Info,
         Page::Customers | Page::CustomerEditor => Glyph::Users,
         Page::Catalog | Page::ItemEditor => Glyph::Package,
-        Page::Company => Glyph::Building2,
+        Page::Company => Glyph::Settings,
         Page::Defaults => Glyph::SlidersHorizontal,
         Page::Series => Glyph::ListOrdered,
         Page::Appearance => Glyph::Palette,
@@ -59,25 +62,34 @@ impl Workspace {
             .py_3()
             .gap_1();
         for (i, (dest, label)) in MENU.into_iter().enumerate() {
-            if i == 0 || dest == Page::Company {
+            let group = match dest {
+                Page::Home => Some("PRZEGLĄD"),
+                Page::Invoice => Some("DOKUMENTY"),
+                Page::Customers => Some("KARTOTEKI"),
+                Page::Backup => Some("SYSTEM"),
+                _ => None,
+            };
+            if dest == Page::Help {
+                nav = nav
+                    .child(div().flex_1())
+                    .child(div().h(px(1.)).bg(t.border).my_2());
+            }
+            if let Some(group) = group {
                 if !rail {
                     nav = nav.child(
                         caption(t)
                             .font_weight(FontWeight::SEMIBOLD)
                             .px_3()
-                            .py_2()
-                            .when(i > 0, |d| d.mt_3())
-                            .child(if i == 0 {
-                                "Obszar roboczy"
-                            } else {
-                                "Ustawienia"
-                            }),
+                            .py_1()
+                            .when(i > 0, |d| d.mt_2())
+                            .child(group),
                     );
                 } else if i != 0 {
-                    nav = nav.child(div().h(px(1.)).bg(t.border).my_2());
+                    nav = nav.child(div().h(px(1.)).bg(t.border).my_1());
                 }
             }
-            let active = self.form.page.parent() == dest;
+            let active = self.form.page.parent() == dest
+                || (dest == Page::Company && self.form.page.settings());
             let color = if active { t.ring } else { t.muted_foreground };
             let mut item = Button::new(("nav", i))
                 .ghost()
@@ -149,6 +161,7 @@ impl Workspace {
             Page::Invoice if self.editor.as_ref().is_some_and(|e| e.id.is_some()) => {
                 "Edycja szkicu"
             }
+            p if p.settings() => "Ustawienia",
             Page::CustomerEditor => "Dane kontrahenta",
             Page::ItemEditor => "Pozycja katalogowa",
             _ => MENU
@@ -160,8 +173,9 @@ impl Workspace {
         let view = cx.weak_entity();
         let quick = tool("shortcuts", Glyph::Ellipsis, "Skróty do ustawień")
             .dropdown_menu_with_anchor(Anchor::TopRight, move |mut menu, _, _| {
-                for (dest, label) in MENU
+                for (dest, label) in crate::form::SETTINGS
                     .into_iter()
+                    .chain([(Page::Backup, "Kopie zapasowe")])
                     .filter(|(p, _)| matches!(p, Page::Company | Page::Preferences | Page::Backup))
                 {
                     let view = view.clone();
@@ -207,7 +221,7 @@ impl Workspace {
                     .child(title),
             )
             .child(div().flex_1());
-        if matches!(page, Page::Home | Page::History) {
+        if matches!(page, Page::Home | Page::History | Page::Drafts) {
             bar = bar.child(
                 button("create-invoice", "Nowa faktura", true)
                     .icon(Glyph::Plus)

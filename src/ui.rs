@@ -15,6 +15,7 @@ use gpui_kit::{
 mod directory;
 mod editor;
 mod history;
+mod preferences;
 use crate::{
     diagnostics,
     files::{self, FileAction},
@@ -24,7 +25,7 @@ use dualzone_garage_lib::{
     db::DatabaseState,
     errors::AppError,
     models::settings::*,
-    services::{backup, numbering, settings},
+    services::{backup, directories::Entry, numbering, register, settings},
 };
 use gpui_kit::{
     component::{Theme, ThemeMode},
@@ -53,6 +54,11 @@ impl Assets {
 pub struct Workspace {
     editor: Option<editor::Editor>,
     history: history::History,
+    period: register::Period,
+    overview: register::Overview,
+    buyers: Vec<(i64, Entry)>,
+    series_preview: String,
+    last_export: Option<String>,
     list: directory::DirectoryList,
     db: Arc<DatabaseState>,
     dialog_open: bool,
@@ -96,6 +102,11 @@ impl Workspace {
         let mut result = Self {
             editor: None,
             history: history::History::new(w, cx),
+            period: register::Period::default(),
+            overview: register::Overview::default(),
+            buyers: Vec::new(),
+            series_preview: String::new(),
+            last_export: None,
             list: directory::DirectoryList::new(w, cx),
             db: Arc::new(db),
             dialog_open: false,
@@ -116,7 +127,7 @@ impl Workspace {
             page_scroll: ScrollHandle::new(),
         };
         result.apply_assets(assets, cx);
-        result.load_documents(cx);
+        result.load_dashboard(cx);
         result
     }
     fn request_close(&mut self, w: &mut Window, cx: &mut Context<Self>) -> bool {
@@ -277,6 +288,9 @@ impl Workspace {
     pub fn changed(&mut self, cx: &mut Context<Self>) {
         self.notice.clear();
         self.error = false;
+        if self.form.page == Page::Series {
+            self.refresh_series(cx);
+        }
         cx.notify();
     }
 
@@ -323,9 +337,18 @@ impl Workspace {
         self.form = Form::new(self.form.page, &self.saved, w, cx);
         apply_theme(&self.saved.preferences, cx);
         self.apply_assets(assets, cx);
+        if self.form.page == Page::Series {
+            self.refresh_series(cx);
+        }
     }
 
     fn save_form(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if self.similar_customer(cx).is_some() {
+            return self.ask("W kartotece jest już kontrahent o podobnej nazwie lub tym samym NIP. Zapisać mimo to?".into(),w,cx,Self::persist_form);
+        }
+        self.persist_form(w, cx);
+    }
+    fn persist_form(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         let save = match self.form.prepare_save(cx) {
             Ok(save) => save,
             Err(e) => return self.fail(e, cx),
@@ -382,9 +405,10 @@ impl Workspace {
                             FileAction::Restore | FileAction::AddLogo | FileAction::RemoveLogo
                         ))
                     .then(|| Assets::load(db));
-                    Ok((message, saved, assets))
+                    Ok((message, saved, assets, backup::last_export(db)))
                 },
-                |v, (message, saved, assets), w, cx| {
+                |v, (message, saved, assets, stamp), w, cx| {
+                    v.last_export = stamp;
                     if let Some(message) = message {
                         v.notice = message;
                         v.error = false;
@@ -415,8 +439,8 @@ impl Workspace {
             .text_color(rgb(0x252631))
             .border_t_4()
             .border_color(rgb(if modern { 0xff6f00 } else { 0x353544 }))
-            .child(div().text_xs().child("WZÓR   /   DANE PRZYKŁADOWE"))
-            .child(div().text_xl().child("Faktura   WZÓR/1"));
+            .child(div().text_xs().child("WZÓR   /   PODGLĄD USTAWIEŃ"))
+            .child(div().text_xl().child(format!("Faktura   {}", self.preview)));
         if visible("show_logo")
             && let Some(logo) = &self.logo
         {
@@ -427,16 +451,48 @@ impl Workspace {
                     .object_fit(ObjectFit::Contain),
             );
         }
-        panel = panel.child("Przykładowy sprzedawca");
-        for (key, label) in [
-            ("show_address", "ul. Przykładowa 1"),
-            ("show_email", "biuro@example.test"),
-            ("show_phone", "Telefon przykładowy"),
-            ("show_website", "www.example.test"),
-            ("show_bank_account", "Rachunek przykładowy"),
+        let seller = &self.saved.company;
+        panel = panel.child(
+            div()
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(seller.name.clone().unwrap_or_else(|| "Nazwa firmy".into())),
+        );
+        if visible("show_address") {
+            panel = panel.child(
+                seller
+                    .address
+                    .clone()
+                    .unwrap_or_else(|| "Adres firmy".into()),
+            );
+            let place = [&seller.postal_code, &seller.city, &seller.country]
+                .into_iter()
+                .filter_map(|s| s.as_deref())
+                .collect::<Vec<_>>()
+                .join(" ");
+            if !place.is_empty() {
+                panel = panel.child(place);
+            }
+        }
+        for (prefix, field) in [
+            ("NIP", &seller.tax_id),
+            ("Nr rej.", &seller.registration_id),
+        ] {
+            if let Some(value) = field {
+                panel = panel.child(format!("{prefix} {value}"));
+            }
+        }
+        for (key, field, label) in [
+            ("show_email", &seller.email, "E-mail firmy"),
+            ("show_phone", &seller.phone, "Telefon firmy"),
+            ("show_website", &seller.website, "Strona internetowa"),
+            (
+                "show_bank_account",
+                &seller.bank_account,
+                "Rachunek bankowy",
+            ),
         ] {
             if visible(key) {
-                panel = panel.child(label);
+                panel = panel.child(field.as_deref().unwrap_or(label).to_owned());
             }
         }
         panel.child(values["footer"].as_str().unwrap_or_default().to_owned())
@@ -484,17 +540,25 @@ impl Render for Workspace {
         if page == Page::Home {
             panel = self.dashboard(panel, cx);
         }
-        if matches!(page, Page::Home | Page::History) {
+        if matches!(page, Page::History | Page::Drafts)
+            || (page == Page::Invoice && self.history.previewing())
+        {
             panel = self.records(panel, cx);
         }
-        if page == Page::Invoice {
-            panel = self.invoice_panel(panel, cx);
+        if page == Page::Invoice && !self.history.previewing() {
+            panel = self.invoice_panel(panel, narrow, cx);
         }
         if let Some(dir) = page.directory() {
             panel = self.directory_panel(dir, panel, cx);
         }
+        panel = self.page_intro(panel, cx);
         if page == Page::Company {
-            let mut row = div().flex().gap_3().items_center();
+            let mut row = card(t)
+                .p_3()
+                .flex_row()
+                .gap_3()
+                .items_center()
+                .child(heading().child("Logo firmy"));
             if let Some(logo) = &self.logo {
                 row = row
                     .child(
@@ -512,16 +576,26 @@ impl Render for Workspace {
                 cx,
             )));
         }
-        if page == Page::Series {
-            panel = panel
-                .child("Dostępne pola wzoru    {prefix}    {counter}    {month}    {year}")
-                .child(format!(
-                    "Następny numer według zapisanych ustawień     {}",
-                    self.preview
-                ));
-        }
         let mut form = card(t).p(spacing.inset).gap(spacing.gap);
         for (i, &(key, label)) in page.fields().iter().enumerate() {
+            let group = match (page, key) {
+                (Page::Company, "name") => Some("Firma i adres"),
+                (Page::Company, "tax_id") => Some("Rejestracja i kontakt"),
+                (Page::Defaults, "currency") => Some("Rozliczenie"),
+                (Page::Defaults, "issue_place") => Some("Treść dokumentu"),
+                (Page::Series, "prefix") => Some("Format"),
+                (Page::Series, "next_counter") => Some("Licznik"),
+                (Page::Appearance, "show_logo") => Some("Widoczne pola"),
+                (Page::Appearance, "footer") => Some("Treść stopki"),
+                _ => None,
+            };
+            if let Some(title) = group {
+                if i > 0 {
+                    panel = panel.child(form);
+                    form = card(t).p(spacing.inset).gap(spacing.gap);
+                }
+                form = form.child(heading().child(title));
+            }
             let mut row = div().flex().flex_none().items_center().gap_2().child(
                 div()
                     .w(px(if narrow { 142. } else { 183. }))
@@ -562,16 +636,16 @@ impl Render for Workspace {
         }
         if page == Page::Backup {
             let loc = backup::get_data_location(&self.db);
-            panel = panel
-                .child("Lokalna baza SQLite")
+            panel = panel.child(card(t).p_4().gap_2()
+                .child(heading().child("Lokalna baza SQLite"))
                 .child(loc.database_path.display().to_string())
                 .child(div().flex().gap_2().child(self.file_button(
                     "folder",
                     "Otwórz folder",
                     FileAction::OpenFolder,
                     cx,
-                )))
-                .child(div().mt_5().child(
+                ))))
+                .child(card(t).p_4().gap_2().child(heading().child("Kopia zapasowa")).child(caption(t).child(
                     "Kopia ZIP obejmuje bazę i pliki firmy. Przechowuj ją w bezpiecznym miejscu.",
                 ))
                 .child(
@@ -585,12 +659,14 @@ impl Render for Workspace {
                             FileAction::Restore,
                             cx,
                         )),
-                );
+                ));
         }
-        let active_editor = self.editor.as_ref();
+        let active_editor = self.editor.as_ref().filter(|_| !self.history.previewing());
         let mut feedback = div().flex().flex_col().flex_1().min_w_0().gap_1();
         if let Some(editor) = active_editor {
-            feedback = feedback.child(editor.summary(cx));
+            feedback = feedback
+                .when(narrow, |d| d.flex_none())
+                .child(editor.summary(cx));
         }
         let mut bottom = div()
             .px(spacing.inset)
@@ -604,13 +680,16 @@ impl Render for Workspace {
             .items_center()
             .child(feedback);
         if active_editor.is_some() {
-            bottom = self.invoice_actions(bottom, cx);
+            bottom = self.invoice_actions(bottom.when(narrow, |b| b.flex_col().gap_1()), cx);
         }
-        if !matches!(
-            page,
-            Page::Backup | Page::Home | Page::Invoice | Page::History
-        ) && page.directory().is_none()
-        {
+        if !page.fields().is_empty() {
+            if self.form.dirty(cx) {
+                bottom = bottom.child(
+                    caption(t)
+                        .text_color(t.warning_foreground)
+                        .child("Niezapisane zmiany"),
+                );
+            }
             bottom = bottom
                 .child(
                     button(
@@ -705,6 +784,7 @@ pub fn smoke_test(view: Entity<Workspace>, window: &mut Window, cx: &mut App) {
                 view.update(cx, |v, _| v.saved.preferences = p);
                 for page in MENU
                     .iter()
+                    .chain(crate::form::SETTINGS.iter().skip(1))
                     .map(|(p, _)| *p)
                     .chain([Page::CustomerEditor, Page::ItemEditor])
                 {
@@ -722,7 +802,7 @@ pub fn smoke_test(view: Entity<Workspace>, window: &mut Window, cx: &mut App) {
                 }
 
                 eprintln!(
-                    "Rendered 13 pages: {theme}, {density}, {:?}",
+                    "Rendered 16 pages: {theme}, {density}, {:?}",
                     w.viewport_size()
                 );
             }

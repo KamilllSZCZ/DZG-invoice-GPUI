@@ -335,7 +335,33 @@ pub fn create_backup(
     state: &DatabaseState,
     destination: PathBuf,
 ) -> Result<BackupSummary, AppError> {
-    state.with_assets(|| state.with_connection(|c| create_locked(state, c, &destination)))
+    let summary =
+        state.with_assets(|| state.with_connection(|c| create_locked(state, c, &destination)))?;
+    // Keep only the timestamp, outside the restored database. A marker failure
+    // cannot invalidate an already completed export.
+    if let Ok(mut marker) = tempfile::NamedTempFile::new_in(state.profile_dir())
+        && std::io::Write::write_all(&mut marker, summary.created_at_utc.as_bytes()).is_ok()
+    {
+        let _ = marker.persist(state.profile_dir().join("last-export.utc"));
+    }
+    Ok(summary)
+}
+
+pub fn last_export(state: &DatabaseState) -> Option<String> {
+    let path = state.profile_dir().join("last-export.utc");
+    let info = std::fs::symlink_metadata(&path).ok()?;
+    if !info.is_file() || info.len() != 20 {
+        return None;
+    }
+    let time = std::fs::read_to_string(path)
+        .ok()?
+        .parse::<jiff::Timestamp>()
+        .ok()?;
+    Some(
+        time.to_zoned(jiff::tz::TimeZone::system())
+            .strftime("%d.%m.%Y  %H:%M")
+            .to_string(),
+    )
 }
 // Validate the physical directory before the ZIP library builds its filename map.
 // Names in that map alone cannot rule out duplicate entries.

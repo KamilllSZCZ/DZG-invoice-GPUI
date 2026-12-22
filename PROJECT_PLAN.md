@@ -1,6 +1,6 @@
 # Dual Zone Garage — plan projektu
 
-**Wydanie testowe 0.4.0** · Windows x64 · Rust 2024 · GPUI Kit 1.0.0 · GPUI 0.3.0 · SQLite, schemat 4
+**Wydanie testowe 0.5.0** · Windows x64 · Rust 2024 · GPUI Kit 1.0.0 · GPUI 0.3.0 · SQLite, schemat 5
 
 [Instrukcja użytkownika i kompilacji](README.md) · [Zasady pracy nad kodem](AGENTS.md) · [Testy i wyniki](#testy-i-wyniki) · [Dalsze prace](#dalsze-prace)
 
@@ -12,21 +12,20 @@ Podstawowy zakres MVP jest zaimplementowany. Wydanie pozostaje testowe. Przed u�
 
 ## Funkcje i nawigacja
 
-[Menu i definicje formularzy](src/form.rs) obejmują 11 pozycji. Dwa dodatkowe widoki służą do edycji kontrahenta oraz pozycji katalogowej. Razem daje to 13 widoków objętych testem renderowania.
+[Menu i definicje formularzy](src/form.rs) obejmują 10 pozycji, w tym ustawienia otwierane na danych firmy. Cztery pozostałe zakładki ustawień i dwa edytory kartotek dają łącznie 16 widoków.
 
-| Pozycja menu | Zakres w wersji 0.4.0 |
+| Pozycja menu | Zakres w wersji 0.5.0 |
 | --- | --- |
-| **Pulpit** | Karty sprzedawcy i kolejnego numeru, skróty i do pięciu ostatnich dokumentów ze statusem. |
-| **Nowa faktura** | Dane nabywcy, daty, płatność, waluta, status VAT sprzedawcy, uwagi i pozycje ręczne lub z katalogu. Podsumowanie kwot, zapis szkicu i wystawienie po potwierdzeniu. |
-| **Historia i szkice** | Zakładki statusu, wyszukiwanie po numerze lub nazwie nabywcy, zakres dat wystawienia z obiema granicami włącznie, edycja i usuwanie szkiców, podgląd faktur, eksport PDF i druk. |
-| **Kontrahenci** | Wyszukiwanie, dodawanie, edycja i usuwanie. Powiązanie z dokumentem chroni kontrahenta przed usunięciem. |
-| **Usługi i produkty** | Wyszukiwanie i edycja katalogu. Wpis zawiera rodzaj, nazwę, jednostkę, cenę i oznaczenie podatku. W formularzu faktury cena jest traktowana jako netto. |
-| **Dane firmy** | Dane sprzedawcy, adres, identyfikatory, dane kontaktowe, rachunek bankowy i logo. |
-| **Domyślne wartości** | Waluta, termin i metoda płatności, miejsce wystawienia oraz uwagi dla nowych formularzy. |
-| **Numeracja** | Prefiks, wzór numeru, następny licznik i reset miesięczny, roczny lub brak resetu. |
-| **Wygląd dokumentu** | Szablony Klasyczny i DZG, widoczność logo i pól sprzedawcy oraz stopka. |
-| **Preferencje** | Motyw ciemny, jasny lub systemowy oraz odstępy komfortowe lub kompaktowe. |
-| **Kopie zapasowe** | Eksport ZIP, sprawdzenie i odtworzenie kopii po potwierdzeniu oraz otwieranie katalogu danych. |
+| **Pulpit** | Firma i data, szybkie tworzenie faktury, miesiąc, rok lub cały okres, liczba faktur, kwoty netto, VAT i brutto według waluty. Liczba szkiców, ostatnie dokumenty i czas eksportu są niezależne od okresu. |
+| **Nowa faktura** | Karty stron transakcji, podpowiedzi i zapis nabywcy, kalendarz, wyszukiwarka katalogu, edycja, zmiana kolejności i kopiowanie pozycji, stałe podsumowanie i walidacja przy polach. Podgląd roboczy nie rezerwuje numeru. |
+| **Faktury** | Wyszukiwanie i sortowanie, filtry dat, nabywcy i waluty, podgląd, zapis PDF, druk oraz utworzenie nowego szkicu z odświeżonymi datami. |
+| **Wersje robocze** | Osobna lista szkiców, domyślnie od ostatniego zapisu. Wyszukiwanie, edycja i usuwanie po potwierdzeniu. |
+| **Kontrahenci** | Wyszukiwanie po nazwie, NIP, adresie i kontakcie, ostrzeżenie o podobnym wpisie, szczegóły i powiązane dokumenty. Powiązanie chroni wpis przed usunięciem. |
+| **Usługi i produkty** | Filtry rodzaju, sortowanie, edycja i duplikowanie. Wpis zawiera nazwę, rodzaj, jednostkę, cenę netto i oznaczenie podatku. |
+| **Kopie zapasowe** | Eksport ZIP, sprawdzenie i odtworzenie kopii po potwierdzeniu, czas ostatniego eksportu i otwieranie katalogu danych. |
+| **Ustawienia** | Dane firmy i logo, domyślne wartości, podgląd numeracji, wygląd dokumentów i personalizacja. W czterech zakładkach poza danymi firmy można przywrócić wartości domyślne i zapisać zmiany. |
+| **Pomoc** | Instrukcje ze skrótami do właściwych ekranów. |
+| **O aplikacji** | Wersja, platforma i informacje o pracy lokalnej. |
 
 ## Architektura aplikacji
 
@@ -36,10 +35,10 @@ Aplikacja składa się z programu `dualzone-garage` oraz biblioteki `dualzone_ga
 | --- | --- |
 | Uruchomienie | [src/main.rs](src/main.rs) otwiera profil, wczytuje ustawienia, inicjalizuje GPUI Kit i tworzy okno z widokiem `Workspace`. |
 | Interfejs | [src/ui.rs](src/ui.rs) zarządza stanem okna, motywem, nawigacją i dialogami. [src/form.rs](src/form.rs) definiuje menu i wspólne formularze. |
-| Widoki | [Pulpit](src/ui/dashboard.rs), [kartoteki](src/ui/directory.rs), [edytor faktury](src/ui/editor.rs) oraz [historia, wystawianie i podgląd](src/ui/history.rs). |
+| Widoki | [Pulpit](src/ui/dashboard.rs), [kartoteki](src/ui/directory.rs), [edytor faktury](src/ui/editor.rs), [historia, wystawianie i podgląd](src/ui/history.rs) oraz [ustawienia i pomoc](src/ui/preferences.rs). |
 | Biblioteka | [src/lib.rs](src/lib.rs) udostępnia [modele](src/models/), [usługi](src/services/), [bazę danych](src/db/) oraz [typ błędu AppError](src/errors.rs). |
 | Ustawienia i kartoteki | [settings.rs](src/services/settings.rs) obsługuje konfigurację i logo, a [directories.rs](src/services/directories.rs) kontrahentów i katalog. |
-| Faktury | [calculation.rs](src/services/calculation.rs) liczy kwoty, [numbering.rs](src/services/numbering.rs) zarządza serią i licznikiem, a [invoices.rs](src/services/invoices.rs) odpowiada za szkice, walidację, wystawianie i historię. Daty i terminy obsługuje `jiff`. |
+| Faktury | [calculation.rs](src/services/calculation.rs) liczy kwoty, [numbering.rs](src/services/numbering.rs) zarządza serią i licznikiem, a [invoices.rs](src/services/invoices.rs) odpowiada za szkice, walidację, wystawianie i podgląd roboczy. [register.rs](src/services/register.rs) obsługuje podsumowania i listy dokumentów. Gdy pola wyszukiwania tekstowego są puste, SQLite zwraca jedną stronę. Przy wyszukiwaniu usługa porównuje tekst z obsługą polskich liter i gromadzi wyniki tylko dla wybranej strony. Daty i terminy obsługuje `jiff`. |
 | Dokumenty i system Windows | [document.rs](src/services/document.rs) przygotowuje strony A4. [files.rs](src/files.rs) obsługuje operacje na plikach i uruchamia [print.ps1](src/print.ps1). Biblioteka `rfd` udostępnia dialogi systemowe. |
 | Dane i kopie | [DatabaseState](src/db/mod.rs) zarządza połączeniem SQLite przez `rusqlite`, blokadą profilu i odzyskiwaniem danych. [backup.rs](src/services/backup.rs) tworzy, sprawdza i odtwarza kopie. |
 
@@ -82,6 +81,7 @@ Instalacja MSI i samodzielny EXE używają tego samego profilu. Blokada pozwala 
 ```text
 %APPDATA%\pl.dualzonegarage.invoices\
 ├── errors.log          Opcjonalny dziennik lokalny
+├── last-export.utc     Opcjonalny czas eksportu ZIP od 0.5.0
 ├── instance.lock       Blokada profilu
 ├── data\
 │   ├── app.sqlite      Baza danych
@@ -97,14 +97,17 @@ Instalacja MSI i samodzielny EXE używają tego samego profilu. Blokada pozwala 
 | 2 | [0002_numbering.sql](migrations/0002_numbering.sql) | Zasady resetowania licznika i ustawienie minimalnego następnego numeru na 1 |
 | 3 | [0003_directories.sql](migrations/0003_directories.sql) | Kontrahenci i katalog |
 | 4 | [0004_invoices.sql](migrations/0004_invoices.sql) | Szkice, wystawione faktury i ochrona dokumentów |
+| 5 | [0005_document_order.sql](migrations/0005_document_order.sql) | Kolejność zapisów dokumentów i indeksy dla pulpitu oraz historii kontrahenta |
 
-Przed migracją istniejącego profilu należy zamknąć aplikację i skopiować cały katalog profilu. Przed odtworzeniem ZIP program sprawdza zawartość, sumy kontrolne i spójność bazy. Po potwierdzeniu tworzy kopię bezpieczeństwa. Przy ponownym uruchomieniu potrafi odzyskać dane po przerwanym odtwarzaniu.
+Nowe zapisy otrzymują rosnącą wartość `revision` w tej samej operacji co zapis dokumentu. Starsze wpisy z wartością 0 są porządkowane według identyfikatora. Znacznik eksportu jest przechowywany poza przywracaną bazą i nie potwierdza dostępności pliku ZIP.
+
+Wersja 0.4.0 nie otworzy bazy po migracji do schematu 5. Przed migracją istniejącego profilu należy zamknąć aplikację i skopiować cały katalog profilu. Przed odtworzeniem ZIP program sprawdza zawartość, sumy kontrolne i spójność bazy. Po potwierdzeniu tworzy kopię bezpieczeństwa. Przy ponownym uruchomieniu potrafi odzyskać dane po przerwanym odtwarzaniu.
 
 ## Budowanie i dystrybucja
 
 - [README](README.md) zawiera wymagania środowiska, polecenia Cargo i scenariusz testu interaktywnego. Po pobraniu zależności można uruchomić program przez `cargo run --locked --offline`.
 - [Skrypt wydania](installer/build.ps1) uruchamiany w PowerShell 7 kompiluje program w trybie `release`, pobiera WiX 3.14.1 i weryfikuje sumę SHA-256. [Definicja MSI](installer/garage.wxs) używa [ikony aplikacji](installer/garage.ico) i instaluje program dla bieżącego użytkownika.
-- W lokalnym katalogu `dist/` powstają `dualzone-garage.exe` i `DualZoneGarage-0.4.0-x64.msi`. Pakiet testowy nie jest podpisany cyfrowo. Ostrzeżenie WiX `ICE91` dotyczy instalacji w profilu użytkownika.
+- W lokalnym katalogu `dist/` powstają `dualzone-garage.exe` i `DualZoneGarage-0.5.0-x64.msi`. Pakiet testowy nie jest podpisany cyfrowo. Ostrzeżenie WiX `ICE91` dotyczy instalacji w profilu użytkownika.
 - Git pomija `dist/` i `target/`. Katalog `target/` zawiera odtwarzalne pliki robocze. Po `cargo clean` kolejna kompilacja instalatora ponownie pobiera WiX.
 - [Przykładowa faktura PDF](docs/example-invoice.pdf) zawiera dane testowe. [Archiwum Tauri 0.1.0](archive/tauri-0.1.0.zip) zachowuje wcześniejszy kod i dokumentację poza aktywnym procesem budowania.
 
@@ -116,20 +119,21 @@ Wyniki lokalnych kontroli na Windows x64. Testy bazy i interfejsu korzystały z 
 
 | Obszar | Dotychczasowa weryfikacja |
 | --- | --- |
-| Rust i SQLite | W 0.4.0 przeszły 64 testy domyślne, w tym [testy integracyjne](tests/invoice_flow.rs), oraz kontrole formatowania i Clippy. |
-| GPUI | Test `renders_all_pages` objął 13 widoków, pola tekstowe, utratę i odzyskanie fokusu, 40 szybkich przejść, powtórzenie akcji, próbę zamknięcia okna podczas operacji i podgląd dokumentu. Sprawdzono ciemny, jasny i systemowy motyw oraz oba warianty odstępów. |
-| Rozmiary okna | Test 0.4.0 objął okno 680 × 440 oraz rozmiary odpowiadające skali 100, 125, 150, 175 i 200% przy Full HD. Test zmieniał dostępną przestrzeń w pikselach logicznych. Zmiana rzeczywistego DPI i przenoszenie okna między ekranami pozostają do sprawdzenia. |
+| Rust i SQLite | W 0.5.0 przeszło 68 testów domyślnych, w tym [testy integracyjne](tests/invoice_flow.rs), oraz kontrole formatowania i Clippy. |
+| GPUI | Test `renders_all_pages` objął 16 widoków, pola tekstowe, utratę i odzyskanie fokusu, 40 szybkich przejść, powtórzenie akcji, próbę zamknięcia okna podczas operacji i podgląd dokumentu. Sprawdzono ciemny, jasny i systemowy motyw oraz oba warianty odstępów. |
+| Rozmiary okna | Test 0.5.0 objął okno 680 × 440 oraz rozmiary odpowiadające skali 100, 125, 150, 175 i 200% przy Full HD. Test zmieniał dostępną przestrzeń w pikselach logicznych. Zmiana rzeczywistego DPI i przenoszenie okna między ekranami pozostają do sprawdzenia. |
 | Zużycie zasobów | W 0.3.0 zebrano dwie pięciosekundowe próbki w kompilacji debug na Windows x64. W spoczynku na pulpicie aplikacji zmierzono 0% CPU i 94,6 MiB pamięci roboczej, a w podglądzie około 0,18% CPU i 116,3–116,6 MiB. Pomiar nie obejmował długotrwałej pracy. |
-| Obsługa faktury | W `interactive_invoice` na 0.4.0 wpisano Łódź, dodano usługę z katalogu i anulowano pierwsze potwierdzenie. Pole zachowało tekst, fokus i pozycję przewijania. Po wystawieniu i ponownym otwarciu bazy test potwierdził numer 1/2028 i kwotę 131,97 PLN brutto. |
+| Obsługa faktury | W `interactive_invoice` na 0.5.0 wpisano Łódź, dodano usługę z katalogu, sprawdzono podgląd bez numeru i anulowano pierwsze potwierdzenie. Formularz zachował dane. Po wystawieniu i ponownym otwarciu bazy test potwierdził numer 1/2028 i kwotę 131,97 PLN brutto. |
+| Migracja 4 → 5 | Test zachował szkic po otwarciu poprzedniego schematu oraz po odtworzeniu ZIP ze schematu 4. Po migracji sprawdzono ponowny zapis szkicu. |
 | Zgodność z 0.2.2 | Na danych testowych sprawdzono odczyt istniejącej bazy i odtworzenie ZIP. Zawartość oraz kwoty były zgodne. Po odtworzeniu kolejna faktura otrzymała numer 2/2028. |
 | Zależności | Audyt po aktualizacji nie zgłosił znanych podatności. Ostrzeżenia o braku utrzymania obejmowały `paste`, `rustybuzz`, `ttf-parser`, `zbus_names`, `zvariant` i `zvariant_derive`. Trzy ostatnie nie wystąpiły w drzewie zależności Windows x64. |
-| Instalator | Dla 0.4.0 potwierdzono osadzenie dziesięciu rozmiarów ikony, wersję MSI i zgodność sum SHA-256 plików EXE z MSI, `dist/` i kompilacji wydania. WiX zgłosił ICE91 dla instalacji na koncie użytkownika. Instalację, aktualizację, skrót w menu Start i odinstalowanie sprawdzono dotąd tylko dla przejścia z 0.2.1 do 0.2.2. |
+| Instalator | Dla 0.5.0 potwierdzono wersję MSI i zgodność sum SHA-256 plików EXE z MSI, `dist/` i kompilacji wydania. WiX zgłosił ICE91 dla instalacji na koncie użytkownika. Instalację, aktualizację, skrót w menu Start i odinstalowanie sprawdzono dotąd tylko dla przejścia z 0.2.1 do 0.2.2. |
 | Druk | Druk wirtualny sprawdzono w wersji 0.2.0. Wydruk na fizycznej drukarce pozostaje niezweryfikowany. |
 
 ## Dalsze prace
 
 - [ ] Sprawdzić na monitorach z różnym DPI przełączanie okna między ekranami oraz ostrość tekstu i ikon.
-- [ ] Sprawdzić instalację, aktualizację i odinstalowanie 0.4.0 na osobnym koncie testowym Windows.
+- [ ] Sprawdzić instalację, aktualizację i odinstalowanie 0.5.0 na osobnym koncie testowym Windows.
 
 - [ ] Sprawdzić wydruk na fizycznej drukarce w aktualnym wydaniu. Porównać polskie znaki, marginesy i podział stron z podglądem oraz PDF.
 - [ ] Przed użyciem produkcyjnym zweryfikować z księgowym zakres danych, szablon i obliczenia na przykładowych dokumentach.
