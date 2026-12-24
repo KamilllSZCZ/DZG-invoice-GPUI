@@ -6,7 +6,7 @@
 </p>
 
 <p align="center">
-  <code>Wydanie testowe 0.5.0</code> &nbsp; <code>Windows x64</code> &nbsp; <code>Rust + GPUI</code> &nbsp; <code>SQLite</code>
+  <code>Wydanie testowe 0.6.0</code> &nbsp; <code>Windows x64</code> &nbsp; <code>Rust + GPUI</code> &nbsp; <code>SQLite</code>
 </p>
 
 <p align="center">
@@ -22,9 +22,9 @@
 | Obszar | Co możesz zrobić |
 | --- | --- |
 | **Pulpit** | Sprawdź miesiąc, rok lub cały okres. Zobacz liczbę faktur, kwoty netto, VAT i brutto osobno dla każdej waluty, ostatnie dokumenty i czas eksportu kopii. |
-| **Nowa faktura** | Wybierz lub dodaj nabywcę, wyszukaj pozycje w katalogu, zmień ich kolejność i obejrzyj podgląd A4 przed wystawieniem. |
+| **Nowa faktura** | Dodaj pozycje z opisami i rabatami, sprawdź zestawienie według stawek VAT i obejrzyj podgląd A4 przed wystawieniem. |
 | **Faktury** | Sortuj wyniki, filtruj po nabywcy, walucie i datach. Z menu wiersza otwórz podgląd, zapisz PDF, wydrukuj fakturę lub utwórz na jej podstawie nowy szkic. |
-| **Wersje robocze** | Wróć do edycji szkicu lub usuń go. Szkic pozostaje bez numeru do chwili wystawienia. |
+| **Wersje robocze** | Wróć do szkicu lub odzyskaj zmiany po awarii. Numer zostanie nadany przy wystawieniu. |
 | **Kartoteki** | Sprawdź dane kontaktowe i dokumenty kontrahenta. Filtruj usługi i produkty, porównuj ceny netto i duplikuj wpisy katalogu. |
 | **Ustawienia** | Uzupełnij dane firmy, sprawdź logo, następny numer i wygląd dokumentu. Dostosuj domyślne wartości, motyw i odstępy. |
 | **Kopie zapasowe** | Zapisz dane w archiwum ZIP i przywróć je po kontroli integralności oraz potwierdzeniu operacji. |
@@ -35,13 +35,13 @@ Jeśli masz gotowe wydanie, wybierz jeden z dwóch plików w lokalnym katalogu `
 
 | Wariant | Plik | Sposób uruchomienia |
 | --- | --- | --- |
-| **Instalator MSI** | `DualZoneGarage-0.5.0-x64.msi` | Zainstaluj program na swoim koncie Windows i otwórz go z menu Start. |
+| **Instalator MSI** | `DualZoneGarage-0.6.0-x64.msi` | Zainstaluj program na swoim koncie Windows i otwórz go z menu Start. |
 | **Bez instalacji** | `dualzone-garage.exe` | Uruchom plik bezpośrednio. |
 
 Pakiet testowy nie jest podpisany cyfrowo.
 
 > [!IMPORTANT]
-> Oba warianty korzystają z tego samego profilu. Przed pierwszym uruchomieniem na istniejącej bazie zamknij program i [skopiuj cały profil](#dane-i-kopie-zapasowe). Pierwsze uruchomienie 0.5.0 automatycznie aktualizuje bazę do **schematu 5**. Wersja 0.4.0 nie otworzy zaktualizowanej bazy. Do powrotu potrzebna będzie kopia profilu sprzed aktualizacji.
+> Oba warianty korzystają z tego samego profilu. Przed pierwszym uruchomieniem na istniejącej bazie zamknij program i [skopiuj cały profil](#dane-i-kopie-zapasowe). Pierwsze uruchomienie 0.6.0 automatycznie aktualizuje bazę do **schematu 6**. Wersja 0.5.0 nie otworzy zaktualizowanej bazy. Do powrotu potrzebna będzie kopia profilu sprzed aktualizacji.
 
 ## Praca z interfejsem
 
@@ -56,13 +56,23 @@ Pakiet testowy nie jest podpisany cyfrowo.
 
 1. **Skonfiguruj firmę.** Uzupełnij dane sprzedawcy. Sprawdź format numeru faktury i kolejny numer w liczniku.
 2. **Wybierz nabywcę.** Na pulpicie kliknij **Nowa faktura**. Zacznij wpisywać nazwę lub NIP i wybierz podpowiedź. Nowy wpis możesz zapisać przyciskiem **Dodaj do kartoteki**. Jeśli wracasz do szkicu, sprawdź zapisane w nim dane.
-3. **Uzupełnij szczegóły.** Wybierz lub wpisz daty, podaj metodę płatności, trzyliterowy kod waluty i status VAT sprzedawcy. Wartości domyślne dotyczą nowych formularzy.
-4. **Dodaj pozycje.** Wpisz je ręcznie lub wybierz z katalogu. Sprawdź ceny netto, ilości i oznaczenia VAT, szczególnie w przypadku pozycji ze starszego katalogu.
-5. **Sprawdź podgląd.** Przycisk **Podgląd** pokazuje dokument bez przydzielania numeru. Kliknij **Wróć do edycji**. Wybierz **Zapisz szkic**, aby wrócić do dokumentu bez przydzielania numeru. Gdy sprawdzisz wszystkie dane, wybierz **Wystaw fakturę** i potwierdź.
+3. **Uzupełnij szczegóły.** Podaj datę wystawienia. W menu **Termin** wybierz płatność w dniu wystawienia albo za 7, 14 lub 30 dni. Możesz też wpisać własną datę. Po zmianie daty wystawienia ponownie sprawdź termin. Wybierz lub wpisz metodę płatności, walutę i status VAT sprzedawcy.
+4. **Dodaj pozycje.** Wpisz je ręcznie lub wybierz z katalogu. Sprawdź jednostkę, cenę netto, ilość i oznaczenie VAT. Możesz dodać opis i procentowy rabat. Pod pozycjami znajdziesz zestawienie VAT i pole na dodatkowe uwagi widoczne na fakturze.
+5. **Sprawdź podgląd.** Przycisk **Podgląd** pokazuje dokument bez przydzielania numeru. Kliknij **Wróć do edycji**. Wybierz **Zapisz szkic**, aby zachować bieżącą wersję. Gdy sprawdzisz wszystkie dane, wybierz **Wystaw fakturę** i potwierdź.
 6. **Zapisz PDF lub wydrukuj dokument.** W sekcji **Faktury** wyszukaj fragment numeru lub nazwy nabywcy. Możesz zawęzić wyniki do zakresu dat wystawienia, włącznie z obiema datami granicznymi. Wybierz działanie w menu **…** przy fakturze lub otwórz **Podgląd**. Opcja **Utwórz szkic** kopiuje nabywcę i pozycje, aktualizuje daty i zachowuje oryginalną fakturę.
 
 > [!NOTE]
 > Numer zależy od daty wystawienia. Aplikacja przydziela go i zapisuje fakturę w jednej transakcji. Po wystawieniu dokumentu nie można edytować ani usunąć.
+
+### Autozapis i odzyskiwanie
+
+Program zapisuje kopię awaryjną w lokalnej bazie po około 0,9 s przerwy w edycji. Przy ciągłym pisaniu zleca zapis po około 4 s. Stan zapisu widać przy podsumowaniu kwot. Przy błędzie użyj **Zapisz szkic** i sprawdź dostęp do profilu oraz wolne miejsce.
+
+Po awarii aplikacja przenosi ostatnią zapisaną kopię do **Wersji roboczych** jako osobny szkic i podaje jego identyfikator na pulpicie. Poprzedni ręczny zapis pozostaje dostępny. Zmiany po ostatnim udanym autozapisie mogą przepaść. Zapis ręczny, wystawienie lub potwierdzone odrzucenie zmian usuwa kopię awaryjną. Nadal wykonuj kopie ZIP bazy i plików firmy.
+
+### Numeracja
+
+W **Ustawienia → Numeracja** wpisz wzór z jednym tokenem `{counter}`. Dla resetu rocznego dodaj `{year}`, a dla miesięcznego także `{month}`. Możesz użyć `{prefix}`. Podgląd pokazuje trzy kolejne dostępne numery dla bieżącej daty. Program pomija zajęte numery i prosi o potwierdzenie zmiany ustawień. Po powrocie do wcześniejszego okresu korzysta z zapisanego dla niego licznika.
 
 <details>
 <summary><strong>Jak aplikacja oblicza netto, VAT i brutto?</strong></summary>
@@ -71,12 +81,13 @@ Pakiet testowy nie jest podpisany cyfrowo.
 | --- | --- |
 | Cena jednostkowa netto | Do dwóch miejsc po przecinku. Program przechowuje kwotę jako całkowitą liczbę groszy. |
 | Ilość | Do trzech miejsc po przecinku. |
+| Rabat | Od 0 do 100% z dokładnością do dwóch miejsc. Puste pole oznacza brak rabatu. |
 | VAT | Stawka procentowa z dokładnością do dwóch miejsc po przecinku albo oznaczenie `zw` lub `np`. |
 | Waluta | Kod trzyliterowy. Aplikacja obsługuje waluty z dwiema cyframi po przecinku. |
 
-Dla każdej pozycji program zaokrągla wartość netto do grosza, od połowy w górę. Od zaokrąglonego netto oblicza VAT i zaokrągla go w ten sam sposób. Na końcu sumuje zaokrąglone kwoty pozycji.
+Program mnoży cenę netto przez ilość i stosuje rabat do wyniku przed zaokrągleniem. Wartość netto pozycji po rabacie zaokrągla do grosza od połowy w górę. Od zaokrąglonego netto oblicza VAT i zaokrągla go w ten sam sposób. Na końcu sumuje zaokrąglone kwoty pozycji.
 
-Oznaczenie VAT podaje użytkownik. Sam katalog produktów i usług nie oblicza podatku.
+Oznaczenie VAT podaje użytkownik. Program łączy równoważne zapisy stawki, np. `23` i `23,00%`. Oznaczenia `0%`, `zw` i `np` pozostają osobno. [Przykłady i zakres weryfikacji z księgowym](docs/verification-0.6.0.md).
 
 </details>
 
@@ -140,7 +151,7 @@ cargo build --locked
 cargo test --locked --bin dualzone-garage renders_all_pages -- --ignored --nocapture
 ```
 
-Test sprawdza 16 widoków w trzech motywach i obu gęstościach, wpisywanie tekstu i zmianę fokusu, szybką nawigację, ponowne kliknięcia, próbę zamknięcia podczas operacji oraz zapis szkicu, anulowanie, wystawienie z testowym potwierdzeniem i podgląd.
+Test sprawdza 16 widoków w trzech motywach i obu gęstościach, wpisywanie tekstu i zmianę fokusu, szybką nawigację, ponowne kliknięcia, próbę zamknięcia podczas operacji oraz zapis szkicu, anulowanie, wystawienie z testowym potwierdzeniem i podgląd. Po zamknięciu testowego okna bez odrzucania zmian sprawdza odzyskanie ostatniej edycji w ponownie otwartej bazie.
 
 Zmienna `DZ_TEST_SCALE` w teście ustawia rozmiar okna odpowiadający przestrzeni dostępnej na ekranie Full HD. Przyjmuje procent od `100` do `200` lub `minimum` dla okna 680 × 440. Test nie zmienia ustawień DPI Windows.
 

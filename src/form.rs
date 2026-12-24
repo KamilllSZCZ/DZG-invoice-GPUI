@@ -329,6 +329,14 @@ impl Form {
         assert!(!self.dirty(cx));
     }
 
+    pub fn payment_field(&self, i: usize) -> Option<&Entity<InputState>> {
+        if self.page == Page::Defaults
+            && let Some(Control::Line(field)) = self.controls.get(i)
+        {
+            return Some(field);
+        }
+        None
+    }
     pub fn input(&self, i: usize, cx: &App) -> Option<AnyElement> {
         match self.controls.get(i)? {
             Control::Line(e) => {

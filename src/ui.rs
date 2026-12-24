@@ -12,6 +12,7 @@ use gpui_kit::{
         button::{Button, ButtonVariants},
     },
 };
+mod autosave;
 mod directory;
 mod editor;
 mod history;
@@ -81,6 +82,7 @@ impl Workspace {
         db: DatabaseState,
         saved: AppSettings,
         assets: Assets,
+        recovered: Option<i64>,
         w: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -127,6 +129,10 @@ impl Workspace {
             page_scroll: ScrollHandle::new(),
         };
         result.apply_assets(assets, cx);
+        if let Some(id) = recovered {
+            result.notice =
+                format!("Odzyskano niezapisane zmiany jako szkic #{id}. Otwórz Wersje robocze.");
+        }
         result.load_dashboard(cx);
         result
     }
@@ -138,7 +144,7 @@ impl Workspace {
             w.close_dialog(cx);
             return false;
         }
-        if self.can_leave(cx) {
+        if self.can_leave(cx) && !self.has_checkpoint() {
             return true;
         }
         self.confirm_discard(w, cx, |_, w, _| w.remove_window());
@@ -211,7 +217,12 @@ impl Workspace {
             move || work(&db),
             move |v, result, w, cx| match result {
                 Ok(value) => finish(v, value, w, cx),
-                Err(error) => v.fail(error, cx),
+                Err(error) => {
+                    if v.editor.is_some() {
+                        v.schedule_autosave(cx);
+                    }
+                    v.fail(error, cx)
+                }
             },
         );
     }
@@ -279,15 +290,24 @@ impl Workspace {
             return;
         }
         if self.can_leave(cx) {
-            yes(self, w, cx);
-            cx.notify();
+            self.leave_editor(w, cx, yes);
         } else {
-            self.ask("Odrzucić niezapisane zmiany formularza?".into(), w, cx, yes);
+            let msg = if self.editor.is_some() {
+                "Odrzucić zmiany od ostatniego ręcznego zapisu i usunąć kopię awaryjną?"
+            } else {
+                "Odrzucić niezapisane zmiany formularza?"
+            };
+            self.ask(msg.into(), w, cx, move |v, w, cx| {
+                v.leave_editor(w, cx, yes)
+            });
         }
     }
     pub fn changed(&mut self, cx: &mut Context<Self>) {
         self.notice.clear();
         self.error = false;
+        if self.editor.is_some() && !self.dialog_open {
+            self.schedule_autosave(cx);
+        }
         if self.form.page == Page::Series {
             self.refresh_series(cx);
         }
@@ -343,6 +363,9 @@ impl Workspace {
     }
 
     fn save_form(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if self.form.page == Page::Series {
+            return self.confirm_series(w, cx);
+        }
         if self.similar_customer(cx).is_some() {
             return self.ask("W kartotece jest już kontrahent o podobnej nazwie lub tym samym NIP. Zapisać mimo to?".into(),w,cx,Self::persist_form);
         }
@@ -605,6 +628,11 @@ impl Render for Workspace {
             );
             if let Some(input) = self.form.input(i, cx) {
                 row = row.child(div().flex_1().min_w_0().child(input));
+                if matches!(key, "payment_method" | "payment_term_days")
+                    && let Some(field) = self.form.payment_field(i)
+                {
+                    row = row.child(payment_menu(field, key == "payment_term_days", None, cx));
+                }
             } else {
                 let current = self.form.raw(i, cx);
                 if matches!(key, "kind" | "reset_policy" | "template") {
@@ -667,6 +695,9 @@ impl Render for Workspace {
             feedback = feedback
                 .when(narrow, |d| d.flex_none())
                 .child(editor.summary(cx));
+            if let Some(label) = editor.autosave.label() {
+                feedback = feedback.child(caption(t).child(label));
+            }
         }
         let mut bottom = div()
             .px(spacing.inset)

@@ -9,6 +9,10 @@ pub struct Line {
     pub quantity: String,
     pub net_price: String,
     pub tax: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub discount: String,
 }
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Amounts {
@@ -59,11 +63,43 @@ pub fn tax_rate(value: &str) -> Result<i64, AppError> {
     };
     Ok(rate)
 }
+/// Percentage in basis points. A blank field means no discount.
+pub fn discount_rate(raw: &str) -> Result<i64, AppError> {
+    let s = raw.trim();
+    if s.is_empty() {
+        return Ok(0);
+    }
+    price(s.strip_suffix('%').unwrap_or(s))
+        .ok()
+        .filter(|n| *n <= 10000)
+        .ok_or_else(|| {
+            invalid("Rabat musi wynosić od 0 do 100% i mieć najwyżej dwa miejsca po przecinku.")
+        })
+}
+pub fn tax_label(raw: &str) -> Result<String, AppError> {
+    let text = raw.trim().to_lowercase();
+    if matches!(text.as_str(), "zw" | "np") {
+        return Ok(text);
+    }
+    let n = tax_rate(&text)?;
+    let value = super::directories::display_price(n);
+    Ok(format!(
+        "{}%",
+        value.trim_end_matches('0').trim_end_matches(',')
+    ))
+}
 pub fn calculate(line: &Line) -> Result<Calculated, AppError> {
     let price_grosz = price(&line.net_price)?;
     let quantity_milli = quantity(&line.quantity)?;
     let rate = tax_rate(&line.tax)?;
-    let net = round(i128::from(price_grosz) * i128::from(quantity_milli), 1000)?;
+    let payable = i128::from(10000 - discount_rate(&line.discount)?);
+    let base = i128::from(price_grosz) * i128::from(quantity_milli);
+    // Split before multiplying by basis points. The remainder is rounded only
+    // after the discount, without overflowing i128 even for two i64::MAX inputs.
+    const DIVISOR: i128 = 1000 * 10000;
+    let whole = (base / DIVISOR) * payable;
+    let fraction = round((base % DIVISOR) * payable, DIVISOR)?;
+    let net = i64::try_from(whole + i128::from(fraction)).map_err(|_| overflow())?;
     let vat = round(i128::from(net) * i128::from(rate), 10000)?;
     Ok(Calculated {
         price_grosz,
@@ -75,17 +111,48 @@ pub fn calculate(line: &Line) -> Result<Calculated, AppError> {
         },
     })
 }
-pub fn totals(lines: &[Line]) -> Result<Amounts, AppError> {
-    let mut t = Amounts::default();
-    for (i, line) in lines.iter().enumerate() {
-        let a = calculate(line)
-            .map_err(|e| invalid(format!("Pozycja {} • {}", i + 1, e.message)))?
-            .amounts;
-        t.net = t.net.checked_add(a.net).ok_or_else(overflow)?;
-        t.vat = t.vat.checked_add(a.vat).ok_or_else(overflow)?;
-        t.gross = t.gross.checked_add(a.gross).ok_or_else(overflow)?;
+impl Amounts {
+    fn add(&mut self, a: &Self) -> Result<(), AppError> {
+        self.net = self.net.checked_add(a.net).ok_or_else(overflow)?;
+        self.vat = self.vat.checked_add(a.vat).ok_or_else(overflow)?;
+        self.gross = self.gross.checked_add(a.gross).ok_or_else(overflow)?;
+        Ok(())
     }
-    Ok(t)
+}
+pub fn rows(lines: &[Line]) -> Result<Vec<Calculated>, AppError> {
+    lines
+        .iter()
+        .enumerate()
+        .map(|(i, l)| {
+            calculate(l).map_err(|e| invalid(format!("Pozycja {} • {}", i + 1, e.message)))
+        })
+        .collect()
+}
+pub fn sum(rows: &[Calculated]) -> Result<Amounts, AppError> {
+    let mut total = Amounts::default();
+    for row in rows {
+        total.add(&row.amounts)?;
+    }
+    Ok(total)
+}
+pub fn totals(lines: &[Line]) -> Result<Amounts, AppError> {
+    sum(&rows(lines)?)
+}
+pub fn by_tax(
+    lines: &[Line],
+    rows: &[Calculated],
+) -> Result<std::collections::BTreeMap<String, Amounts>, AppError> {
+    if lines.len() != rows.len() {
+        return Err(invalid("Brakuje wyliczeń dla pozycji faktury."));
+    }
+    let mut rates = std::collections::BTreeMap::<String, Amounts>::new();
+    for (line, row) in lines.iter().zip(rows) {
+        rates
+            .entry(tax_label(&line.tax)?)
+            .or_default()
+            .add(&row.amounts)?;
+    }
+    Ok(rates)
 }
 
 #[cfg(test)]
@@ -141,5 +208,72 @@ mod tests {
             .gross,
             2960
         );
+    }
+
+    #[test]
+    fn discounts_are_applied_before_rounding_the_line() {
+        let mut a = line("0,5", "0,01", "50%");
+        a.discount = "50".into();
+        assert_eq!(calculate(&a).unwrap().amounts, Amounts::default());
+        a.quantity = "1".into();
+        assert_eq!(
+            calculate(&a).unwrap().amounts,
+            Amounts {
+                net: 1,
+                vat: 1,
+                gross: 2
+            }
+        );
+        a.discount = "100%".into();
+        assert_eq!(calculate(&a).unwrap().amounts, Amounts::default());
+        for raw in ["-1", "101", "100.01", "0.001", "1%%", "zw", "%"] {
+            a.discount = raw.into();
+            assert!(calculate(&a).is_err(), "{raw}");
+        }
+    }
+
+    #[test]
+    fn maximal_inputs_never_overflow_intermediate_products() {
+        let mut a = line("9223372036854775,807", "92233720368547758,07", "100");
+        assert!(calculate(&a).is_err());
+        a.discount = "100".into();
+        assert_eq!(calculate(&a).unwrap().amounts.gross, 0);
+        a.quantity = "2".into();
+        a.tax = "np".into();
+        a.discount = "50".into();
+        assert_eq!(calculate(&a).unwrap().amounts.gross, i64::MAX);
+        a.tax = "0.01".into();
+        assert!(calculate(&a).is_err());
+        assert_eq!(calculate(&line("0.001", "5", "0")).unwrap().amounts.net, 1);
+        assert_eq!(
+            calculate(&line("0.001", "4.99", "0")).unwrap().amounts.net,
+            0
+        );
+    }
+
+    #[test]
+    fn vat_summary_merges_numeric_spellings_but_not_exemptions() {
+        let lines =
+            ["23", "23,00%", "23.0", "0", "ZW", "np", "7,50%"].map(|tax| line("1", "1", tax));
+        let calculated = rows(&lines).unwrap();
+        let rates = by_tax(&lines, &calculated).unwrap();
+        assert_eq!(rates.len(), 5);
+        assert_eq!(
+            rates["23%"],
+            Amounts {
+                net: 300,
+                vat: 69,
+                gross: 369
+            }
+        );
+        for key in ["0%", "zw", "np"] {
+            assert_eq!(rates[key].gross, 100);
+        }
+        assert_eq!(rates["7,5%"].vat, 8);
+        assert_eq!(
+            rates.values().map(|a| a.gross).sum::<i64>(),
+            totals(&lines).unwrap().gross
+        );
+        assert!(by_tax(&lines, &calculated[1..]).is_err());
     }
 }

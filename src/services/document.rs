@@ -1,8 +1,11 @@
-use super::{calculation::invalid, directories::display_price as money};
+use super::{
+    calculation::{self, invalid},
+    directories::display_price as money,
+};
 use crate::{errors::AppError, models::invoice::Invoice};
 use pdf_writer::{Content, Finish, Name, Pdf, Rect, Ref};
 use resvg::{tiny_skia, usvg};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 
 fn escape(s: &str) -> String {
     s.replace('&', "&amp;")
@@ -91,6 +94,32 @@ impl Layout {
         self.y += 31;
     }
     fn item(&mut self, values: [String; 7]) {
+        // Keep unusually large numbers intact rather than splitting a price across lines.
+        if [10, 15, 14, 8, 10, 11]
+            .into_iter()
+            .zip(&values[1..])
+            .any(|(width, v)| v.chars().count() > width)
+        {
+            self.reserve(65);
+            self.paragraph(&values[0], true);
+            self.reserve(65);
+            self.paragraph(
+                &format!(
+                    "Ilość {}   Cena netto {}   VAT {}",
+                    values[1], values[2], values[4]
+                ),
+                false,
+            );
+            self.paragraph(
+                &format!(
+                    "Netto {}   Podatek {}   Brutto {}",
+                    values[3], values[5], values[6]
+                ),
+                false,
+            );
+            self.y += 12;
+            return;
+        }
         let cells = values
             .iter()
             .zip([26, 10, 15, 14, 8, 10, 11])
@@ -211,21 +240,25 @@ fn layout(i: &Invoice) -> Result<Vec<String>, AppError> {
     }
     p.y += 26;
     p.heading();
-    let mut rates = BTreeMap::new();
+    let rates = calculation::by_tax(&d.lines, &i.rows)?;
+    if calculation::sum(&i.rows)? != i.amounts {
+        return Err(invalid("Niespójne sumy dokumentu."));
+    }
     for (index, (l, r)) in d.lines.iter().zip(&i.rows).enumerate() {
-        let tax = l.tax.trim().to_lowercase();
-        let rate = if matches!(tax.as_str(), "zw" | "np") {
-            tax
-        } else {
-            format!("{}%", tax.trim_end_matches('%').trim())
-        };
-        let t = rates.entry(rate.clone()).or_insert((0i64, 0i64, 0i64));
-        let overflow = || invalid("Nieprawidłowe sumy w zapisanym dokumencie.");
-        t.0 = t.0.checked_add(r.amounts.net).ok_or_else(overflow)?;
-        t.1 = t.1.checked_add(r.amounts.vat).ok_or_else(overflow)?;
-        t.2 = t.2.checked_add(r.amounts.gross).ok_or_else(overflow)?;
+        let rate = calculation::tax_label(&l.tax)?;
+        let mut name = format!("{}. {}", index + 1, l.name);
+        if calculation::discount_rate(&l.discount)? > 0 {
+            name.push_str(&format!(
+                "\nRabat {}%",
+                l.discount.trim().trim_end_matches('%').trim()
+            ));
+        }
+        if !l.description.trim().is_empty() {
+            name.push('\n');
+            name.push_str(&l.description);
+        }
         p.item([
-            format!("{}. {}", index + 1, l.name),
+            name,
             format!("{} {}", l.quantity, l.unit),
             money(r.price_grosz),
             money(r.amounts.net),
@@ -235,7 +268,7 @@ fn layout(i: &Invoice) -> Result<Vec<String>, AppError> {
         ]);
     }
     p.y += 8;
-    for (rate, (net, vat, gross)) in rates {
+    for (rate, calculation::Amounts { net, vat, gross }) in rates {
         p.paragraph(
             &format!(
                 "VAT {rate}    Netto {}    Podatek {}    Brutto {}",
@@ -280,6 +313,12 @@ fn layout(i: &Invoice) -> Result<Vec<String>, AppError> {
     if !d.notes.is_empty() {
         p.y += 14;
         p.paragraph(&d.notes, false)
+    }
+    if !d.extra_notes.trim().is_empty() {
+        p.y += 14;
+        p.reserve(42);
+        p.paragraph("Dodatkowe uwagi", true);
+        p.paragraph(&d.extra_notes, false);
     }
     if let Some(footer) = &a.footer {
         p.y += 16;

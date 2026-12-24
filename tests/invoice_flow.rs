@@ -2,8 +2,12 @@ use dualzone_garage_lib::{
     db::DatabaseState,
     models::{invoice::Draft, settings::*},
     services::{
-        backup, calculation::Line, directories::*, document::Document, invoices::*, numbering,
-        settings,
+        backup,
+        calculation::{self, Line},
+        directories::*,
+        document::Document,
+        invoices::{self, *},
+        numbering, recovery, settings,
     },
 };
 
@@ -46,6 +50,7 @@ fn setup_profile(name: &str) -> (tempfile::TempDir, DatabaseState, Draft) {
             quantity: "1,5".into(),
             net_price: "12,99".into(),
             tax: "23%".into(),
+            ..Default::default()
         }],
         ..Default::default()
     };
@@ -328,4 +333,209 @@ fn contact_matching_and_field_feedback() {
     let fields = field_errors(&d);
     assert!(fields[7].is_some() && fields[9].is_some());
     assert!(fields[5].is_none());
+}
+
+#[test]
+fn crash_recovery_preserves_manual_version_and_replays_once() {
+    let (temp, db, mut d) = setup();
+    let original = d.clone();
+    let id = invoices::save(&db, None, &d).unwrap();
+    let session = recovery::Session::default();
+    let stale = session.checkpoint();
+    d.extra_notes = "Wersja po zmianach".into();
+    d.lines[0].discount = "12,".into();
+    session.checkpoint().store(&db, Some(id), Some(&d)).unwrap();
+    stale.store(&db, Some(id), Some(&original)).unwrap();
+    let path = temp.path().join("checkpoint.zip");
+    let archive = backup::create_backup(&db, path.clone()).unwrap();
+    drop(db);
+    let reopened = DatabaseState::open_single_instance(temp.path().join("profile")).unwrap();
+    let copy = recovery::recover(&reopened).unwrap().unwrap();
+    assert_ne!(id, copy);
+    assert_eq!(draft(&reopened, id).unwrap(), original);
+    assert_eq!(draft(&reopened, copy).unwrap(), d);
+    assert_eq!(recovery::recover(&reopened).unwrap(), None);
+    assert_eq!(
+        numbering::get_numbering_settings(&reopened).unwrap()[0].next_counter,
+        1
+    );
+    backup::restore_backup(&reopened, path, true, &archive.fingerprint).unwrap();
+    assert_eq!(draft(&reopened, copy).unwrap(), d);
+    assert_eq!(recovery::recover(&reopened).unwrap(), None);
+}
+#[test]
+fn cancelled_and_finalized_edits_cannot_be_resurrected() {
+    let (_temp, db, d) = setup();
+    let session = recovery::Session::default();
+    session.checkpoint().store(&db, None, Some(&d)).unwrap();
+    let queued = session.checkpoint();
+    session.invalidate();
+    recovery::discard(&db).unwrap();
+    queued.store(&db, None, Some(&d)).unwrap();
+    assert_eq!(recovery::recover(&db).unwrap(), None);
+    session.checkpoint().store(&db, None, Some(&d)).unwrap();
+    let id = invoices::save(&db, None, &d).unwrap();
+    assert_eq!(recovery::recover(&db).unwrap(), None);
+    session.checkpoint().store(&db, Some(id), Some(&d)).unwrap();
+    issue(&db, Some(id), &d).unwrap();
+    assert!(session.checkpoint().store(&db, Some(id), Some(&d)).is_err());
+    assert_eq!(recovery::recover(&db).unwrap(), None);
+    assert_eq!(history(&db, "", "", "", None).unwrap().len(), 1);
+}
+#[test]
+fn failed_save_and_issue_keep_checkpoint_and_number() {
+    let (_temp, db, mut d) = setup();
+    let id = invoices::save(&db, None, &d).unwrap();
+    d.lines[0].description = "Dane do odzyskania".into();
+    let session = recovery::Session::default();
+    session.checkpoint().store(&db, Some(id), Some(&d)).unwrap();
+    db.with_connection(|c|{
+        c.execute_batch("CREATE TEMP TRIGGER fail_update BEFORE UPDATE ON invoices BEGIN SELECT RAISE(ABORT,'test'); END;")?;
+        Ok(())
+    }).unwrap();
+    assert!(invoices::save(&db, Some(id), &d).is_err());
+    assert!(issue(&db, Some(id), &d).is_err());
+    let recovered = recovery::recover(&db).unwrap().unwrap();
+    assert_eq!(draft(&db, recovered).unwrap(), d);
+    assert_eq!(issue(&db, None, &d).unwrap().number, "1/2028");
+}
+#[test]
+fn issue_across_months_and_years_with_non_sequential_dates() {
+    let (_temp, db, mut d) = setup();
+    let series = NumberingSeriesSettings {
+        reset_policy: Some(NumberResetPolicy::Monthly),
+        format: "{year}/{month}/{counter}".into(),
+        next_counter: 10,
+        ..numbering::default_series()
+    };
+    numbering::save_numbering_settings(&db, series).unwrap();
+    for (date, number) in [
+        ("2027-12-31", "2027/12/10"),
+        ("2028-01-01", "2028/01/1"),
+        ("2028-02-29", "2028/02/1"),
+        ("2027-12-30", "2027/12/11"),
+        ("2028-01-16", "2028/01/2"),
+    ] {
+        d.issued = date.into();
+        d.sold = date.into();
+        d.due = dualzone_garage_lib::models::invoice::payment_due(date, 14).unwrap();
+        assert_eq!(issue(&db, None, &d).unwrap().number, number);
+    }
+}
+#[test]
+fn validation_and_deadlines_handle_unusual_inputs() {
+    use dualzone_garage_lib::models::invoice::payment_due;
+    let (_temp, db, mut d) = setup();
+    assert_eq!(payment_due("2028-02-28", 1).as_deref(), Some("2028-02-29"));
+    assert_eq!(payment_due("2028-12-31", 0).as_deref(), Some("2028-12-31"));
+    assert_eq!(payment_due("9999-12-31", 1), None);
+    assert_eq!(payment_due("2028-01-01", 3651), None);
+    d.buyer.email = "brak@".into();
+    assert!(preview(&db, &d).is_err());
+    d.buyer.email.clear();
+    d.lines[0].discount = "100,01".into();
+    assert!(issue(&db, None, &d).is_err());
+    d.lines[0].discount.clear();
+    d.extra_notes = "test\u{1}".into();
+    assert!(preview(&db, &d).is_err());
+    d.extra_notes.clear();
+    assert_eq!(issue(&db, None, &d).unwrap().number, "1/2028");
+}
+#[test]
+fn discounted_form_snapshot_pdf_and_print_agree() {
+    let (temp, db, mut d) = setup();
+    d.extra_notes = "Druga uwaga. Łódź i Żyrardów.".into();
+    d.lines[0].discount = "10".into();
+    d.lines[0].description = "Opis części i zakres prac.\nPróba po wymianie.".into();
+    d.lines.push(Line {
+        name: "Usługa testowa".into(),
+        quantity: "1,25".into(),
+        unit: "h".into(),
+        net_price: "100".into(),
+        tax: "8%".into(),
+        discount: "12,50%".into(),
+        description: "Dodatkowa diagnostyka".into(),
+    });
+    let expected = calculation::Amounts {
+        net: 12692,
+        vat: 1278,
+        gross: 13970,
+    };
+    assert_eq!(calculation::totals(&d.lines).unwrap(), expected);
+    assert_eq!(preview(&db, &d).unwrap().amounts, expected);
+    let id = invoices::save(&db, None, &d).unwrap();
+    issue(&db, Some(id), &d).unwrap();
+    let stored = issued(&db, id).unwrap();
+    assert_eq!(stored.amounts, expected);
+    assert_eq!(stored.data, d);
+    let summary = history(&db, "", "", "", None).unwrap().remove(0);
+    assert_eq!(summary.gross, Some(expected.gross));
+    let copied = copy_as_draft(&db, id).unwrap();
+    assert_eq!(draft(&db, copied).unwrap().lines, d.lines);
+    let path = temp.path().join("discounts.zip");
+    let zip = backup::create_backup(&db, path.clone()).unwrap();
+    backup::restore_backup(&db, path, true, &zip.fingerprint).unwrap();
+    let doc = Document::new(&issued(&db, id).unwrap()).unwrap();
+    assert_eq!(doc.count(), 1);
+    let pdf = doc.pdf().unwrap();
+    let print = doc.png(0, 2).unwrap();
+    if std::env::var_os("DZ_TEST_PDF").is_some() {
+        std::fs::write("target/discount-test.pdf", pdf).unwrap();
+        std::fs::write("target/discount-print.png", print).unwrap();
+    }
+    d.lines[0].name = "Nazwa długa bez odstępów ".to_owned() + &"Ł".repeat(1500);
+    d.lines[0].description = "Opis & zakres <próba>\n".repeat(120);
+    let doc = Document::new(&preview(&db, &d).unwrap()).unwrap();
+    assert!(doc.count() >= 4);
+    assert!(doc.pdf().unwrap().starts_with(b"%PDF-"));
+}
+
+#[test]
+fn upgrade_v5_and_restore_its_zip_without_changing_originals() {
+    let (temp, db, d) = setup();
+    let mut snapshot = serde_json::to_value(&d).unwrap();
+    snapshot.as_object_mut().unwrap().remove("extra_notes");
+    for key in ["discount", "description"] {
+        snapshot["lines"][0].as_object_mut().unwrap().remove(key);
+    }
+    let old_number = issue(&db, None, &d).unwrap().number;
+    let id = invoices::save(&db, None, &d).unwrap();
+    db.with_connection(|c| {
+        c.execute_batch(
+            "DROP TABLE draft_recovery; DROP TABLE period_counters; PRAGMA user_version=5;",
+        )?;
+        c.execute(
+            "UPDATE invoices SET snapshot=?1 WHERE id=?2",
+            rusqlite::params![snapshot.to_string(), id],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    let path = temp.path().join("v5.zip");
+    let zip = backup::create_backup(&db, path.clone()).unwrap();
+    assert_eq!(zip.schema_version, 5);
+    drop(db);
+    let db = DatabaseState::open(temp.path().join("profile")).unwrap();
+    assert_eq!(draft(&db, id).unwrap(), d);
+    assert_eq!(issued(&db, 1).unwrap().number, old_number);
+    assert_eq!(issue(&db, Some(id), &d).unwrap().number, "2/2028");
+    let restored = backup::restore_backup(&db, path, true, &zip.fingerprint).unwrap();
+    assert_eq!(restored.restored_schema_version, 6);
+    assert_eq!(draft(&db, id).unwrap(), d);
+    assert_eq!(issue(&db, Some(id), &d).unwrap().number, "2/2028");
+}
+
+#[test]
+fn largest_net_price_remains_printable_at_the_upper_boundary() {
+    let (_temp, db, mut d) = setup();
+    let line = &mut d.lines[0];
+    line.net_price = "92233720368547758,07".into();
+    line.quantity = "2".into();
+    line.discount = "50".into();
+    line.tax = "np".into();
+    let original = issue(&db, None, &d).unwrap();
+    assert_eq!(original.amounts.gross, i64::MAX);
+    let doc = Document::new(&original).unwrap();
+    assert!(doc.pdf().unwrap().starts_with(b"%PDF-"));
+    assert!(doc.png(0, 2).unwrap().starts_with(b"\x89PNG"));
 }

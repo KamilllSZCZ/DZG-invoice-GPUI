@@ -3,11 +3,14 @@ use dualzone_garage_lib::services::invoices;
 use dualzone_garage_lib::{
     models::invoice::Draft,
     services::{
-        calculation::{Line, calculate, quantity, tax_rate, totals},
+        calculation::{self, Line, calculate, quantity, tax_rate, totals},
         directories::{self, Directory, Entry, display_price},
     },
 };
-use gpui_kit::component::{Disableable, Sizable, input::InputState};
+use gpui_kit::component::{
+    Disableable, Sizable,
+    input::{IndentInline, InputState, OutdentInline, Textarea, TextareaState},
+};
 #[derive(Clone, Copy)]
 enum LineAction {
     Up,
@@ -26,6 +29,30 @@ fn input(value: String, w: &mut Window, cx: &mut Context<Workspace>) -> Field {
     })
     .detach();
     field
+}
+fn multiline(value: String, w: &mut Window, cx: &mut Context<Workspace>) -> Entity<TextareaState> {
+    let field = cx.new(|cx| TextareaState::new(w, cx).rows(2).default_value(value));
+    cx.subscribe(&field, |v, _, ev, cx| {
+        if matches!(ev, gpui_kit::component::input::InputEvent::Change) {
+            v.changed(cx)
+        }
+    })
+    .detach();
+    field
+}
+fn notes_field(field: &Entity<TextareaState>) -> Div {
+    // In a form Tab and Shift+Tab move focus instead of indenting the document.
+    div()
+        .w_full()
+        .capture_action(|_: &IndentInline, w, cx| {
+            cx.stop_propagation();
+            w.focus_next(cx);
+        })
+        .capture_action(|_: &OutdentInline, w, cx| {
+            cx.stop_propagation();
+            w.focus_prev(cx);
+        })
+        .child(Textarea::new(field))
 }
 fn value(f: &Field, cx: &App) -> String {
     f.read(cx).value().to_string()
@@ -46,30 +73,38 @@ fn row() -> Div {
     div().flex().flex_none().gap_3().items_center()
 }
 struct Position {
-    fields: [Field; 5],
+    fields: [Field; 6],
+    description: Entity<TextareaState>,
 }
 impl Position {
     fn new(l: Line, w: &mut Window, cx: &mut Context<Workspace>) -> Self {
         Self {
-            fields: [l.name, l.unit, l.quantity, l.net_price, l.tax].map(|s| input(s, w, cx)),
+            description: multiline(l.description, w, cx),
+            fields: [l.name, l.unit, l.quantity, l.net_price, l.tax, l.discount]
+                .map(|s| input(s, w, cx)),
         }
     }
     fn data(&self, cx: &App) -> Line {
-        let [name, unit, quantity, net_price, tax] = self.fields.each_ref().map(|f| value(f, cx));
+        let [name, unit, quantity, net_price, tax, discount] =
+            self.fields.each_ref().map(|f| value(f, cx));
         Line {
             name,
             unit,
             quantity,
             net_price,
             tax,
+            discount,
+            description: self.description.read(cx).value().to_string(),
         }
     }
 }
 pub(super) struct Editor {
     pub id: Option<i64>,
+    pub(super) autosave: autosave::Autosave,
     original: Draft,
     customer: Option<i64>,
     fields: [Field; 13],
+    extra_notes: Entity<TextareaState>,
     lines: Vec<Position>,
     scroll: ScrollHandle,
     pub(super) validate: bool,
@@ -96,7 +131,9 @@ impl Editor {
         Self {
             id,
             original,
+            autosave: Default::default(),
             fields,
+            extra_notes: multiline(d.extra_notes, w, cx),
             customer: d.customer_id,
             lines: d
                 .lines
@@ -140,6 +177,7 @@ impl Editor {
             place,
             vat_status,
             notes,
+            extra_notes: self.extra_notes.read(cx).value().to_string(),
             lines: self.lines.iter().map(|l| l.data(cx)).collect(),
         }
     }
@@ -231,6 +269,7 @@ impl Editor {
     pub fn saved(&mut self, id: i64, data: Draft) {
         self.id = Some(id);
         self.original = data;
+        self.autosave = Default::default();
     }
 }
 impl Workspace {
@@ -344,6 +383,7 @@ impl Workspace {
                                                 quantity: "1".into(),
                                                 net_price: display_price(a.price_grosz),
                                                 tax: a.tax_label,
+                                                ..Default::default()
                                             },
                                             w,
                                             cx,
@@ -388,11 +428,12 @@ impl Workspace {
                 let id = directories::save_entry(db, None, entry.clone())?;
                 Ok((id, entry))
             },
-            |v, (id, entry), _, _| {
+            |v, (id, entry), _, cx| {
                 if let Some(ed) = &mut v.editor {
                     ed.customer = Some(id);
                 }
                 v.buyers.push((id, entry));
+                v.schedule_autosave(cx);
                 v.error = false;
                 v.notice = "Zapisano kontrahenta w kartotece.".into();
             },
@@ -557,7 +598,14 @@ impl Workspace {
             card(t)
                 .p_4()
                 .gap_3()
-                .child(heading().child("Dokument i płatność"))
+                .child(
+                    row()
+                        .flex_wrap()
+                        .child(heading().child("Dokument i płatność"))
+                        .child(div().flex_1())
+                        .child(payment_menu(&f[8], false, None, cx))
+                        .child(payment_menu(&f[7], true, Some(&f[5]), cx)),
+                )
                 .child(
                     row()
                         .child(control(5, "Data wystawienia"))
@@ -610,7 +658,7 @@ impl Workspace {
             );
         }
         for (i, l) in ed.lines.iter().enumerate() {
-            let [name, unit, qty, price, tax] = &l.fields;
+            let [name, unit, qty, price, tax, discount] = &l.fields;
             let id = name.entity_id();
             let line = &data.lines[i];
             let calculated = calculate(line);
@@ -698,12 +746,22 @@ impl Workspace {
                             "Sprawdź cenę netto.",
                         ))
                         .child(labelled_field(
+                            "Rabat %",
+                            discount,
+                            None,
+                            calculation::discount_rate(&line.discount).is_err(),
+                            "Od 0 do 100%.",
+                        ))
+                        .child(labelled_field(
                             "VAT % / zw / np",
                             tax,
                             None,
                             tax_rate(&line.tax).is_err(),
                             "Od 0 do 100%, zw lub np.",
                         )),
+                )
+                .child(
+                    labelled("Opis pozycji (opcjonalny)", cx).child(notes_field(&l.description)),
                 );
             match calculated {
                 Ok(calc) => {
@@ -722,7 +780,39 @@ impl Workspace {
             }
             table = table.child(block);
         }
-        p.child(table)
+        p = p.child(table);
+        if !data.lines.is_empty()
+            && let Ok(rows) = calculation::rows(&data.lines)
+            && let Ok(rates) = calculation::by_tax(&data.lines, &rows)
+        {
+            let mut breakdown = card(t)
+                .p_4()
+                .gap_2()
+                .child(heading().child(format!("Zestawienie VAT   {}", data.currency)));
+            for (rate, a) in rates {
+                breakdown = breakdown.child(
+                    row()
+                        .flex_wrap()
+                        .child(
+                            div()
+                                .w(px(70.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(rate),
+                        )
+                        .child(format!("Netto {}", display_price(a.net)))
+                        .child(format!("VAT {}", display_price(a.vat)))
+                        .child(format!("Brutto {}", display_price(a.gross))),
+                );
+            }
+            p = p.child(breakdown);
+        }
+        p.child(
+            card(t)
+                .p_4()
+                .gap_2()
+                .child(heading().child("Dodatkowe uwagi na fakturze"))
+                .child(notes_field(&ed.extra_notes)),
+        )
     }
 }
 
@@ -751,6 +841,23 @@ pub(super) fn exercise_focused_dialog(view: &Entity<Workspace>, w: &mut Window, 
     });
     w.refresh();
     w.draw(cx).clear(cx);
+    let ed = view.read(cx).editor.as_ref().unwrap();
+    let fields = [
+        ed.lines.last().unwrap().description.clone(),
+        ed.extra_notes.clone(),
+    ];
+    for field in fields {
+        let handle = field.read(cx).focus_handle(cx);
+        let original = field.read(cx).value().to_string();
+        for key in ["tab", "shift-tab"] {
+            w.focus(&handle, cx);
+            w.draw(cx).clear(cx);
+            assert!(handle.is_focused(w));
+            w.dispatch_keystroke(Keystroke::parse(key).unwrap(), cx);
+            assert!(!handle.is_focused(w) && w.focused(cx).is_some(), "{key}");
+            assert_eq!(field.read(cx).value().as_ref(), original);
+        }
+    }
     view.update(cx, |v, cx| {
         let ed = v.editor.as_ref().unwrap();
         let offset = ed.scroll.offset();
@@ -762,6 +869,7 @@ pub(super) fn exercise_focused_dialog(view: &Entity<Workspace>, w: &mut Window, 
         });
         assert!(!v.can_leave(cx));
         assert!(gpui_kit::base::Theme::global(cx).cursor_blink.is_steady());
+        v.schedule_autosave(cx);
         let main_thread = std::thread::current().id();
         v.dialog(
             w,
@@ -769,7 +877,9 @@ pub(super) fn exercise_focused_dialog(view: &Entity<Workspace>, w: &mut Window, 
             move || {
                 assert_ne!(std::thread::current().id(), main_thread);
                 if std::env::var_os("DZ_TEST_NATIVE_DIALOG").is_some() {
-                    return files::confirm("Test GPUI • wybierz Nie, aby zachować tekst.");
+                    return files::confirm(
+                        "Test GPUI • Łąka & Syn • wybierz Nie, aby zachować tekst.",
+                    );
                 }
                 // Cross the old 500 ms cursor timer boundary before cancelling.
                 std::thread::sleep(std::time::Duration::from_millis(650));
@@ -791,11 +901,7 @@ pub(super) fn exercise_focused_dialog(view: &Entity<Workspace>, w: &mut Window, 
                 );
                 assert_eq!(v.editor.as_ref().unwrap().scroll.offset(), offset);
                 assert!(field.read(cx).focus_handle(cx).is_focused(w));
-                RENDERED.store(true, std::sync::atomic::Ordering::SeqCst);
-                // Let Windows release the accessibility tree before the test thread exits.
-                // The normal on_window_closed handler quits after the last window closes.
-                w.blur(cx);
-                w.remove_window();
+                finish_after_autosave(cx.entity(), w, std::time::Instant::now());
             },
         );
         assert!(v.dialog_open);
@@ -808,5 +914,32 @@ pub(super) fn exercise_focused_dialog(view: &Entity<Workspace>, w: &mut Window, 
             || panic!("duplicate dialog"),
             |_, _: (), _, _| unreachable!(),
         );
+    });
+}
+
+#[cfg(test)]
+fn finish_after_autosave(view: Entity<Workspace>, w: &mut Window, start: std::time::Instant) {
+    w.on_next_frame(move |w, cx| {
+        let v = view.read(cx);
+        assert!(!v.error, "{}", v.notice);
+        assert!(start.elapsed().as_secs() < 10, "Checkpoint not written");
+        if !v.editor.as_ref().unwrap().autosave.stored() {
+            finish_after_autosave(view, w, start);
+            return;
+        }
+        // Windows UI Automation can still be reading the bounds of the restored
+        // field after the dialog closes. Keep the HWND alive through those events.
+        w.spawn(cx, async move |cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(650))
+                .await;
+            cx.update(|w, _| {
+                // Simulate exit without discarding the checkpoint.
+                RENDERED.store(true, std::sync::atomic::Ordering::SeqCst);
+                w.remove_window();
+            })
+            .unwrap();
+        })
+        .detach();
     });
 }

@@ -54,6 +54,7 @@ fn launch() -> Result<(), Box<dyn std::error::Error>> {
 }
 fn run_profile(root: PathBuf) -> Result<(), dualzone_garage_lib::errors::AppError> {
     let db = DatabaseState::open_single_instance(root)?;
+    let recovered = dualzone_garage_lib::services::recovery::recover(&db)?;
     let settings = settings::get_settings(&db)?;
     let assets = ui::Assets::load(&db);
     gpui_kit::application()
@@ -105,7 +106,8 @@ fn run_profile(root: PathBuf) -> Result<(), dualzone_garage_lib::errors::AppErro
                 },
                 cx,
                 move |window, cx| {
-                    let view = cx.new(|cx| ui::Workspace::new(db, settings, assets, window, cx));
+                    let view = cx
+                        .new(|cx| ui::Workspace::new(db, settings, assets, recovered, window, cx));
                     #[cfg(test)]
                     ui::smoke_test(view.clone(), window, cx);
                     view
@@ -124,5 +126,11 @@ mod desktop_tests {
         let temp = tempfile::tempdir().unwrap();
         super::run_profile(temp.path().to_owned()).unwrap();
         assert!(super::ui::RENDERED.load(std::sync::atomic::Ordering::SeqCst));
+        use dualzone_garage_lib::services::{invoices, recovery};
+        let db = super::DatabaseState::open(temp.path().to_owned()).unwrap();
+        let recovered = recovery::recover(&db).unwrap().unwrap();
+        let restored = invoices::draft(&db, recovered).unwrap();
+        assert_eq!(restored.lines.last().unwrap().name, "Niezapisany tekst");
+        assert_eq!(recovery::recover(&db).unwrap(), None);
     }
 }

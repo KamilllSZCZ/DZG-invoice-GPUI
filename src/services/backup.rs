@@ -603,6 +603,8 @@ fn validate_archive(source: &Path) -> Result<ValidatedBackup, AppError> {
         "customers",
         "catalog_items",
         "invoices",
+        "draft_recovery",
+        "period_counters",
     ] {
         let sql = |c: &Connection| -> Result<String, rusqlite::Error> {
             c.query_row(
@@ -641,6 +643,8 @@ fn validate_archive(source: &Path) -> Result<ValidatedBackup, AppError> {
     ] {
         connection.prepare(sql)?;
     }
+    // Only the private staging copy is modified, never the source ZIP.
+    super::recovery::recover_connection(&mut connection)?;
     super::invoices::check_archive(&connection)?;
     normalized_logo(&connection, &data.join("assets"), None)?;
     drop(connection);

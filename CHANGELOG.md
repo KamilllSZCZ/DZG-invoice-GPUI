@@ -1,5 +1,16 @@
 # Dual Zone Garage — historia zmian
 
+## 0.6.0 — szkice, rabaty i numeracja faktur — 24 grudnia 2026
+
+Wydanie testowe dla Windows x64. **Przed aktualizacją zamknij aplikację i [skopiuj profil](README.md#dane-i-kopie-zapasowe)**. Migracja 6 wprowadza kopię awaryjną i liczniki okresów. Starsza wersja nie otworzy nowej bazy.
+
+- Edytor zapisuje zmiany w tle. Po nieoczekiwanym zamknięciu powstaje osobny szkic z ostatniej kopii awaryjnej.
+- Pozycje obsługują opisy i rabaty procentowe od wartości netto przed zaokrągleniem. Edytor i dokument A4 pokazują sumy według stawek VAT.
+- W edytorze można dodać uwagi do dokumentu i wybrać metodę oraz termin płatności. Program sprawdza poprawność pozycji i danych kontaktowych.
+- W polach opisów i uwag klawisze Tab oraz Shift+Tab przenoszą fokus między kontrolkami bez zmiany treści.
+- Ustawienia numeracji pokazują trzy następne numery i pominięte kolizje. Zmiana ustawień wymaga potwierdzenia. Przy powrocie do poprzedniego okresu program korzysta z jego licznika.
+- Rozszerzono testy migracji, odtwarzania kopii, awarii zapisu, obliczeń i widoków GPUI. Przygotowano [materiał do konsultacji z księgowym](docs/verification-0.6.0.md).
+
 ## 0.5.0 — przebudowa widoków GPUI — 22 grudnia 2026
 
 Wydanie testowe dla Windows x64. **Przed aktualizacją zamknij aplikację i skopiuj [cały profil](README.md#dane-i-kopie-zapasowe)**. Migracja 5 zapisuje kolejność edycji szkiców i wystawiania dokumentów. Starsza aplikacja nie otworzy zaktualizowanej bazy.

@@ -24,6 +24,79 @@ pub(super) fn tool(id: impl Into<ElementId>, glyph: Glyph, hint: &'static str) -
         .accessibility_label(hint)
         .tab_stop(true)
 }
+/// Method presets are optional. Terms update either the setting in days or
+/// the actual deadline for the current issue date.
+pub(crate) fn payment_menu(
+    target: &Entity<InputState>,
+    terms: bool,
+    issued: Option<&Entity<InputState>>,
+    cx: &Context<Workspace>,
+) -> AnyElement {
+    let field = target.clone();
+    let issue_date = issued.cloned();
+    let view = cx.weak_entity();
+    let (id, label) = if terms {
+        ("terms", "Termin")
+    } else {
+        ("methods", "Metoda")
+    };
+    button(id, label, false)
+        .small()
+        .dropdown_caret(true)
+        .dropdown_menu(move |mut menu, _, _| {
+            let options = if terms {
+                [
+                    ("W dniu wystawienia", "0"),
+                    ("7 dni", "7"),
+                    ("14 dni", "14"),
+                    ("30 dni", "30"),
+                ]
+            } else {
+                [
+                    ("Przelew", "Przelew"),
+                    ("Gotówka", "Gotówka"),
+                    ("Karta", "Karta"),
+                    ("BLIK", "BLIK"),
+                ]
+            };
+            for (caption, value) in options {
+                let field = field.clone();
+                let issue_date = issue_date.clone();
+                let view = view.clone();
+                menu = menu.item(PopupMenuItem::new(caption).on_click(move |_, w, cx| {
+                    let _ = view.update(cx, |v, cx| {
+                        if v.dialog_open {
+                            return;
+                        }
+                        let new_value = if let Some(date) = &issue_date {
+                            let due = value.parse().ok().and_then(|days| {
+                                dualzone_garage_lib::models::invoice::payment_due(
+                                    &date.read(cx).value(),
+                                    days,
+                                )
+                            });
+                            let Some(due) = due else {
+                                return v.fail(
+                                    AppError::new(
+                                        "invoice",
+                                        "Sprawdź datę wystawienia i zakres terminu płatności.",
+                                    ),
+                                    cx,
+                                );
+                            };
+                            due
+                        } else {
+                            value.to_string()
+                        };
+                        field.update(cx, |state, cx| state.set_value(new_value, w, cx));
+                        v.changed(cx);
+                    });
+                }));
+            }
+            menu
+        })
+        .into_any_element()
+}
 pub(super) fn search_input(field: &Entity<InputState>, label: &'static str, t: &Theme) -> Input {
     Input::new(field)
         .aria_label(label)

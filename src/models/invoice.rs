@@ -16,8 +16,22 @@ pub struct Draft {
     pub currency: String,
     pub place: String,
     pub notes: String,
+    #[serde(default)]
+    pub extra_notes: String,
     pub vat_status: String,
     pub lines: Vec<Line>,
+}
+pub fn payment_due(issued: &str, days: u32) -> Option<String> {
+    if days > 3650 {
+        return None;
+    }
+    let date = issued.parse::<jiff::civil::Date>().ok()?;
+    if date.year() < 1 || date.to_string() != issued {
+        return None;
+    }
+    date.checked_add(jiff::Span::new().days(i64::from(days)))
+        .ok()
+        .map(|date| date.to_string())
 }
 impl Draft {
     pub fn new(defaults: &DocumentDefaults) -> Self {
@@ -27,8 +41,7 @@ impl Draft {
             sold: date.to_string(),
             due: defaults
                 .payment_term_days
-                .and_then(|n| date.checked_add(jiff::Span::new().days(i64::from(n))).ok())
-                .map(|d| d.to_string())
+                .and_then(|n| payment_due(&date.to_string(), n))
                 .unwrap_or_default(),
             method: defaults.payment_method.clone().unwrap_or_default(),
             currency: defaults.currency.clone().unwrap_or_default(),

@@ -2,23 +2,74 @@ use super::*;
 use crate::form::SETTINGS;
 use gpui_kit::component::Sizable;
 impl Workspace {
+    fn edited_series(&self, cx: &App) -> Result<NumberingSeriesSettings, AppError> {
+        serde_json::from_value(self.form.draft(cx)?)
+            .map_err(|_| AppError::new("validation_error", "Sprawdź dane numeracji."))
+    }
     pub(super) fn refresh_series(&mut self, cx: &mut Context<Self>) {
-        let input = self.form.draft(cx).and_then(|v| {
-            serde_json::from_value::<NumberingSeriesSettings>(v)
-                .map_err(|_| AppError::new("validation_error", "Sprawdź dane numeracji."))
-        });
+        let input = self.edited_series(cx);
         self.series_preview = "Obliczanie…".into();
         self.query(
             cx,
             move |db| {
-                Ok(
-                    match input.and_then(|s| numbering::preview_series(db, &s)) {
-                        Ok(n) => n.formatted_number,
-                        Err(e) => e.user_message().to_owned(),
-                    },
-                )
+                let date = jiff::Zoned::now().date();
+                let result = input.and_then(|s| numbering::preview_three(db, &s, date));
+                Ok(match result {
+                    Ok(sequence) => {
+                        let mut text = sequence
+                            .numbers
+                            .into_iter()
+                            .map(|n| n.formatted_number)
+                            .collect::<Vec<_>>()
+                            .join("   •   ");
+                        if sequence.skipped > 0 {
+                            text.push_str(&format!(
+                                "\nPominięte zajęte numery: {}",
+                                sequence.skipped
+                            ));
+                        }
+                        text
+                    }
+                    Err(e) => e.user_message().to_owned(),
+                })
             },
             |v, value| v.series_preview = value,
+        );
+    }
+    pub(super) fn confirm_series(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let settings = match self.edited_series(cx) {
+            Ok(settings) => settings,
+            Err(error) => return self.fail(error, cx),
+        };
+        let old = self
+            .saved
+            .numbering
+            .iter()
+            .find(|s| s.document_type == settings.document_type)
+            .cloned()
+            .unwrap_or_else(numbering::default_series);
+        if settings == old {
+            return self.persist_form(w, cx);
+        }
+        self.operation(
+            w, cx,
+            move |db| {
+                let next=numbering::preview_series(db,&settings)?;
+                let previous=numbering::get_numbering_settings(db)?;
+                if previous.first()!=Some(&old) {
+                    return Err(AppError::new(
+                        "validation_error",
+                        "Licznik zmienił się. Wczytaj ponownie ustawienia numeracji.",
+                    ));
+                }
+                Ok(format!(
+                    "Zapisać zmianę numeracji?\n\nLicznik    {} → {}\nWzór    {}\n\
+                     Następny numer dla dzisiejszej daty    {}\n\n\
+                     Zajęte numery będą pomijane. Zmiana licznika lub resetu wpływa na kolejny dokument.",
+                    old.next_counter, settings.next_counter, settings.format, next.formatted_number
+                ))
+            },
+            |v,message,w,cx|v.ask(message,w,cx,Self::persist_form),
         );
     }
     pub(super) fn page_intro(&self, mut p: Stateful<Div>, cx: &Context<Self>) -> Stateful<Div> {
@@ -41,7 +92,7 @@ impl Workspace {
             ),
             Page::Defaults => (
                 "Domyślne wartości",
-                "Te dane uzupełniają nowe formularze. Termin płatności jest liczony w dniach od daty wystawienia.",
+                "Te dane uzupełniają nowe formularze. Wpisz własną metodę lub wybierz ją z listy. Termin płatności jest liczony w dniach od daty wystawienia.",
             ),
             Page::Series => (
                 "Numeracja faktur",
@@ -107,7 +158,7 @@ impl Workspace {
                 div()
                     .text_color(t.ring)
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child(format!("Następny numer   {}", self.series_preview)),
+                    .child(format!("Kolejne numery   {}", self.series_preview)),
             );
         }
         if page == Page::Backup {

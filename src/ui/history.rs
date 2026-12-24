@@ -228,6 +228,7 @@ impl Workspace {
         let data = ed.data(cx);
         let id = ed.id;
         if !issue {
+            self.pause_autosave();
             self.operation(
                 w,
                 cx,
@@ -301,6 +302,7 @@ impl Workspace {
             );
             return;
         }
+        self.pause_autosave();
         self.operation(
             w,
             cx,
@@ -308,12 +310,21 @@ impl Workspace {
                 let invoice = invoices::issue(db, id, &data)?;
                 // A preview failure cannot roll back an already committed invoice.
                 let preview = Preview::new(&invoice);
-                Ok((invoice.number, preview, Assets::number(db)))
+                Ok((
+                    invoice.number,
+                    preview,
+                    Assets::number(db),
+                    numbering::get_numbering_settings(db),
+                ))
             },
-            |v, (number, preview, next), w, cx| {
+            |v, (number, preview, next, series), w, cx| {
                 v.history = History::new(w, cx);
                 v.navigate(Page::History, w, cx);
                 v.apply_number(next, cx);
+                match series {
+                    Ok(series) => v.saved.numbering = series,
+                    Err(error) => v.fail(error, cx),
+                }
                 match preview {
                     Ok(preview) => v.history.preview = Some(preview),
                     Err(e) => v.fail(e, cx),
@@ -334,8 +345,9 @@ impl Workspace {
                     w,
                     cx,
                     move |db| Preview::new(&invoices::preview(db, &data)?),
-                    |v, preview, _, cx| {
-                        v.changed(cx);
+                    |v, preview, _, _| {
+                        v.notice.clear();
+                        v.error = false;
                         v.history.preview = Some(preview);
                     },
                 );
@@ -754,13 +766,26 @@ pub(super) fn exercise_documents(
                     method: "Test".into(),
                     currency: "PLN".into(),
                     vat_status: "Test".into(),
-                    lines: vec![Line {
-                        name: "Towar".into(),
-                        quantity: "1,5".into(),
-                        unit: "szt.".into(),
-                        net_price: "12".into(),
-                        tax: "23".into(),
-                    }],
+                    lines: vec![
+                        Line {
+                            name: "Towar".into(),
+                            quantity: "1,5".into(),
+                            unit: "szt.".into(),
+                            net_price: "12,99".into(),
+                            tax: "23".into(),
+                            description: "Opis części i zakres prac.".into(),
+                            discount: "10".into(),
+                        },
+                        Line {
+                            name: "Usługa".into(),
+                            quantity: "1,25".into(),
+                            unit: "h".into(),
+                            net_price: "100".into(),
+                            tax: "8%".into(),
+                            discount: "12,50%".into(),
+                            ..Default::default()
+                        },
+                    ],
                     ..Default::default()
                 };
                 v.editor = Some(editor::Editor::new(None, d, w, cx));
@@ -785,7 +810,8 @@ pub(super) fn exercise_documents(
                 v.submit(
                     true,
                     |v, message, id, data, w, cx| {
-                        assert!(message.contains("22,14"));
+                        assert!(message.contains("139,70"));
+                        assert_eq!(data.lines[1].discount, "12,50%");
                         v.finish_issue(id, data, w, cx);
                     },
                     w,
@@ -798,15 +824,16 @@ pub(super) fn exercise_documents(
             5 => {
                 assert!(v.history.preview.is_some(), "{}", v.notice);
                 assert!(v.editor.is_none());
+                assert_eq!(v.saved.numbering[0].next_counter, 2);
                 assert_eq!(v.history.rows.len(), 1);
                 assert!(v.history.rows[0].number.is_some());
-                assert_eq!(v.history.rows[0].gross, Some(2214));
+                assert_eq!(v.history.rows[0].gross, Some(13970));
                 v.navigate(Page::Home, w, cx);
             }
             6 => {
                 assert!(v.form.page == Page::Home);
                 assert_eq!(v.overview.recent.len(), 1);
-                assert_eq!(v.overview.recent[0].gross, Some(2214));
+                assert_eq!(v.overview.recent[0].gross, Some(13970));
             }
             _ => unreachable!(),
         }

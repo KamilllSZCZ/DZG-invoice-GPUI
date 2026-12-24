@@ -1,13 +1,14 @@
 use crate::errors::AppError;
 use rusqlite::Connection;
 
-pub(crate) const LATEST_VERSION: u32 = 5;
+pub(crate) const LATEST_VERSION: u32 = 6;
 const MIGRATIONS: &[(i64, &str)] = &[
     (1, include_str!("../../migrations/0001_settings.sql")),
     (2, include_str!("../../migrations/0002_numbering.sql")),
     (3, include_str!("../../migrations/0003_directories.sql")),
     (4, include_str!("../../migrations/0004_invoices.sql")),
     (5, include_str!("../../migrations/0005_document_order.sql")),
+    (6, include_str!("../../migrations/0006_draft_recovery.sql")),
 ];
 
 pub(crate) fn run(connection: &mut Connection) -> Result<(), AppError> {
@@ -64,7 +65,9 @@ mod tests {
         let draft = Draft::default();
         let json = serde_json::to_string(&draft).unwrap();
         db.with_connection(|c| {
-            c.execute_batch("DROP TABLE invoices;")?;
+            c.execute_batch(
+                "DROP TABLE period_counters; DROP TABLE draft_recovery; DROP TABLE invoices;",
+            )?;
             c.execute_batch(super::MIGRATIONS[3].1)?;
             c.pragma_update(None, "user_version", 4)?;
             c.execute(
@@ -97,7 +100,7 @@ mod tests {
                     .query_row("PRAGMA user_version", [], |row| row.get(0))
                     .map_err(AppError::from)?;
                 assert_eq!(version, super::LATEST_VERSION as i64);
-                for table in ["settings", "numbering_series", "issued_numbers","customers","catalog_items","invoices"] {
+                for table in ["settings", "numbering_series", "issued_numbers","customers","catalog_items","invoices","draft_recovery","period_counters"] {
                     let exists: bool = connection
                         .query_row(
                             "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1)",

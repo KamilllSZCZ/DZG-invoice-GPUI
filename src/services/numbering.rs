@@ -121,12 +121,27 @@ pub fn get_numbering_settings(
 ) -> Result<Vec<NumberingSeriesSettings>, AppError> {
     state.with_connection(|c| Ok(vec![read_series(c, &DocumentTypeKey::invoice())?.0]))
 }
+/// Apply stricter checks only to edited settings, keeping older series readable.
+fn check_edit(s: &NumberingSeriesSettings) -> Result<(), AppError> {
+    supported(&s.document_type)?;
+    validate_series(s)?;
+    if s.format.trim() != s.format || s.prefix.trim() != s.prefix {
+        return Err(invalid(
+            "format",
+            "Usuń spacje na początku i końcu wzoru oraz prefiksu.",
+        ));
+    }
+    let parts = tokens(&s.format)?;
+    if parts.iter().filter(|&&t| t == "counter").count() != 1 {
+        return Err(invalid("format", "Wstaw {counter} dokładnie raz."));
+    }
+    Ok(())
+}
 pub fn save_numbering_settings(
     state: &DatabaseState,
     input: NumberingSeriesSettings,
 ) -> Result<NumberingSeriesSettings, AppError> {
-    supported(&input.document_type)?;
-    validate_series(&input)?;
+    check_edit(&input)?;
     state.with_connection(|c| {let tx=c.transaction()?;
         let (previous,period)=read_series(&tx,&input.document_type)?;
         let period=if previous.reset_policy==input.reset_policy && previous.next_counter==input.next_counter {period} else {None};
@@ -146,20 +161,60 @@ fn candidate(
         return Err(invalid("issue_date", "Nieprawidłowy rok lub miesiąc."));
     }
     let (s, last_period) = read_series(c, key)?;
-    render_candidate(c, &s, last_period, year, month)
+    render_candidate(c, &s, last_period, year, month).map(|(n, _)| n)
+}
+
+pub struct NumberSequence {
+    pub numbers: Vec<NumberPreview>,
+    pub skipped: u64,
 }
 
 pub fn preview_series(
     db: &DatabaseState,
     s: &NumberingSeriesSettings,
 ) -> Result<NumberPreview, AppError> {
-    supported(&s.document_type)?;
+    next_numbers(db, s, jiff::Zoned::now().date(), 1)?
+        .numbers
+        .into_iter()
+        .next()
+        .ok_or_else(|| invalid("next_counter", "Brak dostępnego numeru."))
+}
+
+pub fn preview_three(
+    db: &DatabaseState,
+    s: &NumberingSeriesSettings,
+    date: jiff::civil::Date,
+) -> Result<NumberSequence, AppError> {
+    next_numbers(db, s, date, 3)
+}
+fn next_numbers(
+    db: &DatabaseState,
+    s: &NumberingSeriesSettings,
+    date: jiff::civil::Date,
+    count: usize,
+) -> Result<NumberSequence, AppError> {
+    check_edit(s)?;
+    if date.year() < 1 {
+        return Err(invalid("issue_date", "Nieprawidłowy rok."));
+    }
     db.with_connection(|c| {
         let (old, last) = read_series(c, &s.document_type)?;
-        let last = last
+        let mut last = last
             .filter(|_| old.reset_policy == s.reset_policy && old.next_counter == s.next_counter);
-        let date = jiff::Zoned::now().date();
-        render_candidate(c, s, last, date.year() as u16, date.month() as u8)
+        let mut settings = s.clone();
+        let mut sequence = NumberSequence {
+            numbers: Vec::new(),
+            skipped: 0,
+        };
+        for _ in 0..count {
+            let (n, skipped) =
+                render_candidate(c, &settings, last, date.year() as u16, date.month() as u8)?;
+            last = Some(n.period_key.clone());
+            settings.next_counter = n.counter + 1;
+            sequence.skipped += skipped;
+            sequence.numbers.push(n);
+        }
+        Ok(sequence)
     })
 }
 fn render_candidate(
@@ -168,7 +223,7 @@ fn render_candidate(
     last_period: Option<String>,
     year: u16,
     month: u8,
-) -> Result<NumberPreview, AppError> {
+) -> Result<(NumberPreview, u64), AppError> {
     let key = &s.document_type;
     validate_series(s)?;
     let period = match s.reset_policy.unwrap_or(NumberResetPolicy::Never) {
@@ -177,12 +232,19 @@ fn render_candidate(
         NumberResetPolicy::Never => "never".into(),
     };
     let mut counter = if last_period.as_ref().is_some_and(|p| p != &period) {
-        1
+        c.query_row(
+            "SELECT next_counter FROM period_counters WHERE document_type=?1 AND period_key=?2",
+            rusqlite::params![key.as_str(), period],
+            |row| row.get::<_, i64>(0),
+        )
+        .optional()?
+        .unwrap_or(1) as u64
     } else {
         s.next_counter
     };
+    let start = counter;
     loop {
-        if counter >= i64::MAX as u64 {
+        if counter >= i64::MAX as u64 - 1 {
             return Err(invalid("next_counter", "Wyczerpano zakres licznika."));
         }
         // Render parsed tokens once; text substituted for a prefix can never become a token.
@@ -194,12 +256,15 @@ fn render_candidate(
             .replace("{prefix}", &s.prefix);
         let used:bool=c.query_row("SELECT EXISTS(SELECT 1 FROM issued_numbers WHERE document_type=?1 AND formatted_number=?2)",rusqlite::params![key.as_str(),formatted_number],|r|r.get(0))?;
         if !used {
-            return Ok(NumberPreview {
-                document_type: key.clone(),
-                formatted_number,
-                period_key: period,
-                counter,
-            });
+            return Ok((
+                NumberPreview {
+                    document_type: key.clone(),
+                    formatted_number,
+                    period_key: period,
+                    counter,
+                },
+                counter - start,
+            ));
         }
         counter += 1;
     }
@@ -230,6 +295,11 @@ pub fn allocate_number_in_transaction(
     let policy = s.reset_policy.unwrap_or(NumberResetPolicy::Never);
     tx.execute("INSERT INTO numbering_series(document_type,prefix,format,reset_policy,counter_period,next_counter) VALUES (?1,?2,?3,?4,?5,?6) ON CONFLICT(document_type) DO UPDATE SET counter_period=excluded.counter_period,next_counter=excluded.next_counter",
         rusqlite::params![key.as_str(),s.prefix,s.format,policy.as_str(),n.period_key,(n.counter+1) as i64])?;
+    tx.execute(
+        "INSERT INTO period_counters(document_type,period_key,next_counter) VALUES(?1,?2,?3)
+        ON CONFLICT(document_type,period_key) DO UPDATE SET next_counter=excluded.next_counter",
+        rusqlite::params![key.as_str(), n.period_key, (n.counter + 1) as i64],
+    )?;
     Ok(n)
 }
 
@@ -416,5 +486,37 @@ mod tests {
                 .counter,
             50
         );
+    }
+
+    #[test]
+    fn date_sequence_skips_conflicts_without_writes() {
+        let (_temp, db) = database();
+        let mut x = series();
+        x.next_counter = 20;
+        save_numbering_settings(&db, x.clone()).unwrap();
+        assert_eq!(issue(&db, 2027, 12).counter, 20);
+        assert_eq!(issue(&db, 2028, 1).counter, 1);
+        assert_eq!(issue(&db, 2027, 12).counter, 21);
+        let before = fs_snapshot(&db);
+        let sequence = preview_three(&db, &x, "2027-12-15".parse().unwrap()).unwrap();
+        assert_eq!(sequence.skipped, 2);
+        assert_eq!(
+            sequence
+                .numbers
+                .iter()
+                .map(|n| n.counter)
+                .collect::<Vec<_>>(),
+            [22, 23, 24]
+        );
+        assert_eq!(before, fs_snapshot(&db));
+        assert_eq!(issue(&db, 2028, 1).counter, 2);
+        for bad in [
+            "{counter}/{counter}/{year}/{month}",
+            " {counter}/{year}/{month}",
+            "{counter}/{year}",
+        ] {
+            x.format = bad.into();
+            assert!(save_numbering_settings(&db, x.clone()).is_err());
+        }
     }
 }
