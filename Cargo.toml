@@ -1,6 +1,6 @@
 [package]
 name = "dualzone-garage"
-version = "0.6.0"
+version = "0.7.0"
 description = "Lokalny generator faktur Dual Zone Garage"
 authors = ["Dual Zone Garage"]
 edition = "2024"
@@ -23,6 +23,7 @@ image = { version = "0.25.10", default-features = false, features = ["png", "jpe
 zip = { version = "9.0.5", default-features = false, features = ["deflate"] }
 sha2 = "0.10"
 tempfile = "3"
+ttf-parser = "0.25"
 
 [build-dependencies]
 embed-resource = "3.0.12"

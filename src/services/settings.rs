@@ -16,12 +16,36 @@ const MAX_LOGO_PIXELS: u64 = 25_000_000;
 const COMPANY_LOGO_KEY: &str = "company_logo_path";
 const IMAGE_DECODE_LIMIT: u64 = MAX_LOGO_PIXELS * 4;
 
+// The pre-0.7 picker stored its “DZG” choice as "modern". Version the
+// preference separately from the immutable snapshot on every issued invoice.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct StoredAppearance {
+    #[serde(default)]
+    layout: crate::models::invoice::DocumentLayout,
+    #[serde(flatten)]
+    appearance: DocumentAppearanceSettings,
+}
+
+pub(super) fn read_appearance(
+    c: &rusqlite::Connection,
+) -> Result<DocumentAppearanceSettings, AppError> {
+    let Some(mut stored) = read_json::<StoredAppearance>(c, "appearance")? else {
+        return Ok(DocumentAppearanceSettings::default());
+    };
+    if stored.layout == crate::models::invoice::DocumentLayout::Legacy
+        && stored.appearance.template.as_deref() == Some("modern")
+    {
+        stored.appearance.template = Some("dzg".into());
+    }
+    Ok(stored.appearance)
+}
+
 pub(crate) fn validate_database(c: &rusqlite::Connection) -> Result<(), AppError> {
     let company: SellerProfile = read_json(c, "company")?.unwrap_or_default();
     validate_company(&company)?;
     let defaults: DocumentDefaults = read_json(c, "document_defaults")?.unwrap_or_default();
     validate_document_defaults(&defaults)?;
-    let appearance: DocumentAppearanceSettings = read_json(c, "appearance")?.unwrap_or_default();
+    let appearance = read_appearance(c)?;
     validate_appearance(&appearance)?;
     let preferences: AppPreferences = read_json(c, "preferences")?.unwrap_or_default();
     validate_preferences(&preferences)?;
@@ -41,7 +65,7 @@ pub fn get_settings(state: &DatabaseState) -> Result<AppSettings, AppError> {
     state.with_connection(|connection| {
         let company = read_json(connection, "company")?.unwrap_or_default();
         let document_defaults = read_json(connection, "document_defaults")?.unwrap_or_default();
-        let appearance = read_json(connection, "appearance")?.unwrap_or_default();
+        let appearance = read_appearance(connection)?;
         let preferences = read_json(connection, "preferences")?.unwrap_or_default();
         let mut statement = connection.prepare(
             "SELECT document_type, prefix, format, reset_policy, next_counter FROM numbering_series ORDER BY document_type",
@@ -92,7 +116,14 @@ pub fn save_appearance_settings(
     validate_appearance(&input)?;
     state.with_connection(|connection| {
         let transaction = connection.transaction().map_err(AppError::from)?;
-        write_json(&transaction, "appearance", &input)?;
+        write_json(
+            &transaction,
+            "appearance",
+            &StoredAppearance {
+                layout: crate::models::invoice::DocumentLayout::A4V1,
+                appearance: input.clone(),
+            },
+        )?;
         transaction.commit().map_err(AppError::from)?;
         Ok(input)
     })
@@ -305,7 +336,7 @@ fn validate_appearance(appearance: &DocumentAppearanceSettings) -> Result<(), Ap
     if appearance
         .template
         .as_ref()
-        .is_some_and(|s| !["classic", "modern"].contains(&s.as_str()))
+        .is_some_and(|s| !["classic", "modern", "dzg"].contains(&s.as_str()))
     {
         return Err(validation_error(
             "template",

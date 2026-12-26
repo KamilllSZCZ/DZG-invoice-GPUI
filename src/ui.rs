@@ -74,6 +74,7 @@ pub struct Workspace {
     preview: String,
     mark: Arc<Image>,
     collapsed: bool,
+    show_font_license: bool,
     page_scroll: ScrollHandle,
 }
 
@@ -126,6 +127,7 @@ impl Workspace {
                 include_bytes!("../installer/garage.svg").to_vec(),
             )),
             collapsed: false,
+            show_font_license: false,
             page_scroll: ScrollHandle::new(),
         };
         result.apply_assets(assets, cx);
@@ -451,7 +453,11 @@ impl Workspace {
     fn sample(&self, cx: &App) -> Div {
         let values = self.form.draft(cx).unwrap_or_default();
         let visible = |key: &str| values[key].as_bool().unwrap_or(true);
-        let modern = values["template"] == "modern";
+        let (name, color) = match values["template"].as_str() {
+            Some("modern") => ("Modern", 0x006e67),
+            Some("dzg") => ("Dual Zone Garage", 0xff6f00),
+            _ => ("Classic", 0x203552),
+        };
         let mut panel = div()
             .flex()
             .flex_col()
@@ -461,8 +467,8 @@ impl Workspace {
             .bg(rgb(0xffffff))
             .text_color(rgb(0x252631))
             .border_t_4()
-            .border_color(rgb(if modern { 0xff6f00 } else { 0x353544 }))
-            .child(div().text_xs().child("WZÓR   /   PODGLĄD USTAWIEŃ"))
+            .border_color(rgb(color))
+            .child(div().text_xs().child(format!("WZÓR   /   {name}   ·   A4")))
             .child(div().text_xl().child(format!("Faktura   {}", self.preview)));
         if visible("show_logo")
             && let Some(logo) = &self.logo
@@ -554,10 +560,10 @@ impl Render for Workspace {
             .flex_1()
             .min_h_0()
             .min_w_0()
-            .overflow_y_scroll()
+            .when(!self.history.previewing(), |p| p.overflow_y_scroll())
             .gap(spacing.gap)
             .p(spacing.inset);
-        if page != Page::Invoice {
+        if page != Page::Invoice && !self.history.previewing() {
             panel = panel.track_scroll(&self.page_scroll);
         }
         if page == Page::Home {
@@ -787,7 +793,7 @@ fn step_when_ready(
         assert!(!v.error, "Step {step}: {}", v.notice);
         w.refresh();
         w.draw(cx).clear(cx);
-        if step == 7 {
+        if step == 12 {
             editor::exercise_focused_dialog(&view, w, cx);
         } else {
             history::exercise_documents(&view, w, cx, step);

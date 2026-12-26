@@ -1,5 +1,15 @@
 # Dual Zone Garage — historia zmian
 
+## 0.7.0 — szablony A4, podgląd i druk — 26 grudnia 2026
+
+Wydanie testowe dla Windows x64. Przejście z 0.6.0 zachowuje schemat bazy 6. Przed aktualizacją zamknij aplikację i [skopiuj profil](README.md#dane-i-kopie-zapasowe).
+
+- Dodano szablony Classic, Modern i [Dual Zone Garage](docs/example-invoice.pdf). Wcześniejszy wybór DZG pozostaje aktywny. Wystawione faktury zachowują poprzedni układ.
+- Nowe dokumenty korzystają z osadzonych czcionek Lato, zachowują proporcje logo i wyrównują kwoty do prawej. Na kolejnych stronach tabela powtarza nagłówki, a stopka pokazuje numer strony i liczbę stron.
+- W podglądzie można zmieniać skalę, dopasować stronę do okna lub szerokości, przechodzić między stronami i wybierać miniatury.
+- Zapis PDF proponuje nazwę na podstawie numeru faktury. Druk z podglądu pozwala wybrać kolor albo skalę szarości oraz 150 lub 300 dpi.
+- Rozszerzono testy o zgodność ustawień po aktualizacji, odtwarzanie wyglądu z kopii, długie dokumenty, układ podglądu i obrazy do wydruku.
+
 ## 0.6.0 — szkice, rabaty i numeracja faktur — 24 grudnia 2026
 
 Wydanie testowe dla Windows x64. **Przed aktualizacją zamknij aplikację i [skopiuj profil](README.md#dane-i-kopie-zapasowe)**. Migracja 6 wprowadza kopię awaryjną i liczniki okresów. Starsza wersja nie otworzy nowej bazy.

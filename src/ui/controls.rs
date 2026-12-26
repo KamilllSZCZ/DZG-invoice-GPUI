@@ -177,7 +177,7 @@ pub(super) fn select(
         .find(|(value, _)| *value == current)
         .map(|(_, label)| *label)
         .unwrap_or(if key == "template" && current.is_empty() {
-            "Klasyczny"
+            "Classic"
         } else {
             "Wybierz…"
         });

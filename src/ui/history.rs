@@ -18,51 +18,9 @@ enum Action {
     Delete,
 }
 
-struct Preview {
-    document: Arc<Document>,
-    index: usize,
-    image: Arc<Image>,
-    number: String,
-}
-impl Preview {
-    fn image(doc: &Document, index: usize) -> Result<Arc<Image>, AppError> {
-        Ok(Arc::new(Image::from_bytes(
-            ImageFormat::Png,
-            doc.png(index, 1)?,
-        )))
-    }
-    fn new(i: &Invoice) -> Result<Self, AppError> {
-        let document = Document::new(i)?;
-        Ok(Self {
-            image: Self::image(&document, 0)?,
-            document: Arc::new(document),
-            index: 0,
-            number: i.number.clone(),
-        })
-    }
-    fn export(document: &Document) -> Result<bool, AppError> {
-        let Some(path) = rfd::FileDialog::new()
-            .add_filter("PDF", &["pdf"])
-            .set_file_name("Faktura.pdf")
-            .save_file()
-        else {
-            return Ok(false);
-        };
-        if !path
-            .extension()
-            .is_some_and(|s| s.eq_ignore_ascii_case("pdf"))
-        {
-            return Err(AppError::new("pdf", "Wybierz nazwę z rozszerzeniem .pdf."));
-        }
-        let mut tmp = tempfile::NamedTempFile::new_in(
-            path.parent()
-                .ok_or_else(|| AppError::new("pdf", "Nieprawidłowa ścieżka."))?,
-        )?;
-        std::io::Write::write_all(&mut tmp, &document.pdf()?)?;
-        tmp.persist(path).map_err(|e| e.error)?;
-        Ok(true)
-    }
-}
+mod preview;
+use preview::Preview;
+
 pub(super) struct History {
     filters: [Entity<InputState>; 5],
     rows: Vec<Summary>,
@@ -70,6 +28,7 @@ pub(super) struct History {
     count: usize,
     page: usize,
     preview: Option<Preview>,
+    viewport: ScrollHandle,
 }
 impl History {
     pub(super) fn previewing(&self) -> bool {
@@ -111,6 +70,7 @@ impl History {
             count: 0,
             page: 0,
             preview: None,
+            viewport: ScrollHandle::new(),
         }
     }
 }
@@ -192,7 +152,7 @@ impl Workspace {
                     if v.form.page != Page::History {
                         v.navigate(Page::History, w, cx);
                     }
-                    v.page_scroll.set_offset(Point::default());
+                    v.history.viewport.set_offset(Point::default());
                     v.history.preview = Some(preview);
                 },
             );
@@ -348,6 +308,7 @@ impl Workspace {
                     |v, preview, _, _| {
                         v.notice.clear();
                         v.error = false;
+                        v.history.viewport.set_offset(Point::default());
                         v.history.preview = Some(preview);
                     },
                 );
@@ -416,7 +377,7 @@ impl Workspace {
                     move |db| {
                         let doc = Document::new(&invoices::issued(db, id)?)?;
                         if print {
-                            files::print_document(&doc)
+                            files::print_document(&doc, Default::default())
                         } else {
                             Preview::export(&doc)
                         }
@@ -622,111 +583,6 @@ impl Workspace {
         }
         p
     }
-    fn preview_panel(
-        &self,
-        p: Stateful<Div>,
-        preview: &Preview,
-        cx: &Context<Self>,
-    ) -> Stateful<Div> {
-        let mut bar = div()
-            .flex()
-            .flex_none()
-            .gap_2()
-            .items_center()
-            .flex_wrap()
-            .child(
-                button(
-                    "back",
-                    if self.form.page == Page::Invoice {
-                        "Wróć do edycji"
-                    } else {
-                        "Faktury"
-                    },
-                    false,
-                )
-                .on_click(cx.listener(|v, _, _, cx| {
-                    v.history.preview = None;
-                    v.notice.clear();
-                    cx.notify()
-                })),
-            )
-            .child(format!(
-                "{}    {} / {}",
-                preview.number,
-                preview.index + 1,
-                preview.document.count()
-            ));
-        for (label, idx) in [
-            ("Poprzednia", preview.index.checked_sub(1)),
-            ("Następna", Some(preview.index + 1)),
-        ] {
-            if let Some(idx) = idx.filter(|&i| i < preview.document.count()) {
-                bar = bar.child(button(label, label, false).on_click(cx.listener(
-                    move |v, _, w, cx| {
-                        let Some(doc) = v.history.preview.as_ref().map(|p| p.document.clone())
-                        else {
-                            return;
-                        };
-                        v.operation(
-                            w,
-                            cx,
-                            move |_| Preview::image(&doc, idx),
-                            move |v, image, _, _| {
-                                if let Some(p) = &mut v.history.preview {
-                                    p.index = idx;
-                                    p.image = image;
-                                }
-                            },
-                        );
-                    },
-                )));
-            }
-        }
-        if self.form.page != Page::Invoice {
-            for (label, print) in [("Zapisz PDF", false), ("Drukuj", true)] {
-                bar = bar.child(button(label, label, !print).on_click(cx.listener(
-                    move |v, _, w, cx| {
-                        let Some(doc) = v.history.preview.as_ref().map(|p| p.document.clone())
-                        else {
-                            return;
-                        };
-                        v.dialog(
-                            w,
-                            cx,
-                            move || {
-                                if print {
-                                    files::print_document(&doc)
-                                } else {
-                                    Preview::export(&doc)
-                                }
-                            },
-                            move |v, result, _, cx| match result {
-                                Ok(true) => {
-                                    v.error = false;
-                                    v.notice = if print {
-                                        "Przekazano do druku."
-                                    } else {
-                                        "Zapisano PDF."
-                                    }
-                                    .into()
-                                }
-                                Ok(false) => (),
-                                Err(e) => v.fail(e, cx),
-                            },
-                        );
-                    },
-                )));
-            }
-        }
-        p.child(bar).child(
-            img(preview.image.clone())
-                .w_full()
-                .max_w(px(800.))
-                .flex_none()
-                .aspect_ratio(800. / 1132.)
-                .object_fit(ObjectFit::Contain),
-        )
-    }
 }
 #[cfg(test)]
 pub(super) fn exercise_documents(
@@ -773,7 +629,7 @@ pub(super) fn exercise_documents(
                             unit: "szt.".into(),
                             net_price: "12,99".into(),
                             tax: "23".into(),
-                            description: "Opis części i zakres prac.".into(),
+                            description: "Opis części i zakres prac.\n".repeat(220),
                             discount: "10".into(),
                         },
                         Line {
@@ -828,9 +684,14 @@ pub(super) fn exercise_documents(
                 assert_eq!(v.history.rows.len(), 1);
                 assert!(v.history.rows[0].number.is_some());
                 assert_eq!(v.history.rows[0].gross, Some(13970));
+                preview::exercise(v, cx, step);
+            }
+            6..=9 => preview::exercise(v, cx, step),
+            10 => {
+                preview::exercise(v, cx, step);
                 v.navigate(Page::Home, w, cx);
             }
-            6 => {
+            11 => {
                 assert!(v.form.page == Page::Home);
                 assert_eq!(v.overview.recent.len(), 1);
                 assert_eq!(v.overview.recent[0].gross, Some(13970));

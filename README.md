@@ -6,7 +6,7 @@
 </p>
 
 <p align="center">
-  <code>Wydanie testowe 0.6.0</code> &nbsp; <code>Windows x64</code> &nbsp; <code>Rust + GPUI</code> &nbsp; <code>SQLite</code>
+  <code>Wydanie testowe 0.7.0</code> &nbsp; <code>Windows x64</code> &nbsp; <code>Rust + GPUI</code> &nbsp; <code>SQLite</code>
 </p>
 
 <p align="center">
@@ -35,13 +35,13 @@ Jeśli masz gotowe wydanie, wybierz jeden z dwóch plików w lokalnym katalogu `
 
 | Wariant | Plik | Sposób uruchomienia |
 | --- | --- | --- |
-| **Instalator MSI** | `DualZoneGarage-0.6.0-x64.msi` | Zainstaluj program na swoim koncie Windows i otwórz go z menu Start. |
+| **Instalator MSI** | `DualZoneGarage-0.7.0-x64.msi` | Zainstaluj program na swoim koncie Windows i otwórz go z menu Start. |
 | **Bez instalacji** | `dualzone-garage.exe` | Uruchom plik bezpośrednio. |
 
 Pakiet testowy nie jest podpisany cyfrowo.
 
 > [!IMPORTANT]
-> Oba warianty korzystają z tego samego profilu. Przed pierwszym uruchomieniem na istniejącej bazie zamknij program i [skopiuj cały profil](#dane-i-kopie-zapasowe). Pierwsze uruchomienie 0.6.0 automatycznie aktualizuje bazę do **schematu 6**. Wersja 0.5.0 nie otworzy zaktualizowanej bazy. Do powrotu potrzebna będzie kopia profilu sprzed aktualizacji.
+> Oba warianty korzystają z tego samego profilu. Przed pierwszym uruchomieniem na istniejącej bazie zamknij program i [skopiuj cały profil](#dane-i-kopie-zapasowe). Przejście z 0.6.0 na 0.7.0 zachowuje **schemat 6**. Starsze bazy są aktualizowane automatycznie. Wersja 0.5.0 nie otworzy schematu 6, a 0.6.0 nie obsługuje nowych szablonów. Do powrotu użyj kopii sprzed aktualizacji.
 
 ## Praca z interfejsem
 
@@ -63,6 +63,23 @@ Pakiet testowy nie jest podpisany cyfrowo.
 
 > [!NOTE]
 > Numer zależy od daty wystawienia. Aplikacja przydziela go i zapisuje fakturę w jednej transakcji. Po wystawieniu dokumentu nie można edytować ani usunąć.
+
+### Szablony, podgląd i druk
+
+Wybierz szablon w **Ustawienia → Wygląd dokumentów**, zapisz ustawienia i otwórz **Podgląd** w edytorze faktury.
+
+| Szablon | Wygląd |
+| --- | --- |
+| **Classic** | Granatowy nagłówek tabeli i siatka kolumn. |
+| **Modern** | Prosty układ z zielonym akcentem i lekkimi liniami. |
+| **[Dual Zone Garage](docs/example-invoice.pdf)** | Grafit, pomarańcz i fiolet w kolorach marki. |
+
+Po aktualizacji z 0.6.0 wybór **DZG** odpowiada **Dual Zone Garage**. Zmiana szablonu lub logo dotyczy przyszłych dokumentów. Wystawione faktury zachowują swój wygląd.
+
+- **Cała strona** pokazuje kartkę wraz ze stopką. **Szerokość** ułatwia czytanie tabeli. Przyciski **−** i **+** zmieniają skalę w zakresie 10–200%, a **1:1** przywraca 100%.
+- Użyj strzałek lub kliknij miniaturę. Dla długich dokumentów podgląd wczytuje miniatury w grupach po cztery i udostępnia skok na początek oraz koniec.
+- Po wystawieniu wybierz **Zapisz PDF**. Dla numeru `1/2028` program zaproponuje `Faktura-1-2028.pdf`. Plik A4 zawiera tekst i osadzone czcionki [Lato](assets/fonts/OFL.txt).
+- W podglądzie wystawionej faktury wybierz **Drukuj**, kolor lub skalę szarości oraz 150 albo 300 dpi. Druk bezpośrednio z listy faktur używa koloru i 300 dpi. Program dopasowuje kartkę do dostępnego obszaru wydruku.
 
 ### Autozapis i odzyskiwanie
 
@@ -113,7 +130,7 @@ W razie błędu program może utworzyć plik `errors.log` w katalogu profilu. Wp
 
 - **Zakres funkcji.** Aplikacja nie obsługuje korekt, KSeF ani wysyłki faktur. Status VAT firmy i oznaczenia podatku podaje użytkownik.
 - **Przed użyciem produkcyjnym** zweryfikuj szablon i obliczenia z księgowym. [Przykładowa faktura PDF](docs/example-invoice.pdf) zawiera wyłącznie dane testowe.
-- **Podgląd i druk.** Do renderowania potrzebna jest czcionka systemowa Consolas. Druk korzysta z Windows PowerShell, .NET i systemowego okna drukarki. Przy dużych dokumentach przygotowanie podglądu lub wydruku może potrwać dłużej.
+- **Podgląd i druk.** Czcionka systemowa Consolas jest potrzebna tylko dla faktur wystawionych przed 0.7.0. Druk korzysta z Windows PowerShell, .NET i systemowego okna drukarki. Przy dużych dokumentach przygotowanie podglądu lub wydruku może potrwać dłużej.
 
 ## Kompilacja i testy
 
@@ -142,7 +159,23 @@ cargo build --locked
 
 [Konfiguracja GitHub Actions](.github/workflows/ci.yml) obejmuje również sprawdzenie kodu aplikacji pod kątem `unwrap()`, `expect()` i `panic!` oraz audyt RustSec. Lokalnie audyt można wykonać poleceniem `cargo audit --file Cargo.lock` po zainstalowaniu narzędzia `cargo-audit`. Pobranie aktualnej bazy zgłoszeń wymaga internetu.
 
-[Testy integracyjne](tests/invoice_flow.rs) obejmują m.in. wycofywanie transakcji, współbieżność, kopie zapasowe i PDF. Dwa dodatkowe testy wymagają pulpitu Windows i korzystają z osobnych profili tymczasowych.
+[Testy integracyjne](tests/invoice_flow.rs) obejmują m.in. wycofywanie transakcji, współbieżność, kopie zapasowe i PDF. [Testy dokumentów](tests/document_output.rs) obejmują trzy szablony, zgodność starszych faktur, dokument z 1000 pozycji i oba rozmiary wydruku. Dwa dodatkowe testy wymagają pulpitu Windows i korzystają z osobnych profili tymczasowych.
+
+<details>
+<summary><strong>Przykłady PDF i obrazy do porównania</strong></summary>
+
+```powershell
+$env:DZ_TEST_PDF = '1'
+try {
+    cargo test --locked --test document_output -- --nocapture
+} finally {
+    Remove-Item Env:DZ_TEST_PDF
+}
+```
+
+W `target/verify070/` powstają dokumenty z fikcyjnymi danymi i obrazy stron. Porównaj numerację, nagłówki, marginesy, polskie znaki i kwoty na pierwszej i ostatniej stronie. Dla przykładu `dzg.pdf` suma brutto wynosi 444,63 PLN, a dla `multi.pdf` wynosi 5156,61 PLN. Plik `long.pdf` zawiera 1000 pozycji i 67 stron.
+
+</details>
 
 <details>
 <summary><strong>Test renderowania ekranów GPUI</strong></summary>
@@ -151,7 +184,7 @@ cargo build --locked
 cargo test --locked --bin dualzone-garage renders_all_pages -- --ignored --nocapture
 ```
 
-Test sprawdza 16 widoków w trzech motywach i obu gęstościach, wpisywanie tekstu i zmianę fokusu, szybką nawigację, ponowne kliknięcia, próbę zamknięcia podczas operacji oraz zapis szkicu, anulowanie, wystawienie z testowym potwierdzeniem i podgląd. Po zamknięciu testowego okna bez odrzucania zmian sprawdza odzyskanie ostatniej edycji w ponownie otwartej bazie.
+Test sprawdza 16 widoków w trzech motywach i obu gęstościach, wpisywanie tekstu i zmianę fokusu, szybką nawigację, ponowne kliknięcia, próbę zamknięcia podczas operacji oraz zapis szkicu, anulowanie, wystawienie z testowym potwierdzeniem i podgląd. W podglądzie sprawdza zmianę strony, miniatury, zachowanie powiększenia i granice obrazu po dopasowaniu. Po zamknięciu testowego okna bez odrzucania zmian sprawdza odzyskanie ostatniej edycji w ponownie otwartej bazie.
 
 Zmienna `DZ_TEST_SCALE` w teście ustawia rozmiar okna odpowiadający przestrzeni dostępnej na ekranie Full HD. Przyjmuje procent od `100` do `200` lub `minimum` dla okna 680 × 440. Test nie zmienia ustawień DPI Windows.
 
@@ -166,7 +199,7 @@ cargo test --locked --test invoice_flow interactive_invoice -- --ignored --nocap
 
 1. Otwórz szkic z pulpitu i wpisz `Łódź` w polu miejsca wystawienia.
 2. Dodaj usługę z katalogu. Sprawdź, czy formularz pokazuje nową pozycję i sumę **131,97 PLN brutto**.
-3. Otwórz **Podgląd**, sprawdź oznaczenie **BEZ NUMERU** i wróć do edycji. Anuluj pierwsze potwierdzenie wystawienia. Sprawdź, czy pozycja przewijania formularza pozostała bez zmian.
+3. Aby sprawdzić podział stron, wpisz długi, wielowierszowy opis pozycji. Otwórz **Podgląd**, sprawdź oznaczenie **BEZ NUMERU**, przejdź do ostatniej strony, przełącz **Szerokość** i **Cała strona**, a następnie wróć do edycji. Anuluj pierwsze potwierdzenie wystawienia. Sprawdź, czy pozycja przewijania formularza pozostała bez zmian.
 4. Wystaw dokument w profilu testowym i zamknij aplikację.
 
 Test ponownie otworzy bazę, sprawdzi zapis dokumentu, numer oraz kwoty, po czym usunie profil testowy. Pliki PDF wyeksportowane poza ten profil pozostaną na dysku.

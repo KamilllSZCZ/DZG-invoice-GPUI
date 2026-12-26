@@ -100,7 +100,7 @@ impl Workspace {
             ),
             Page::Appearance => (
                 "Wygląd dokumentów",
-                "Zmiany dotyczą przyszłych faktur. Wzór pokazuje zapisane dane firmy. Brakujące dane zastępują etykiety.",
+                "Zmiany dotyczą przyszłych faktur. Classic ma tabelę z siatką, Modern ma prosty układ z zielonym akcentem, a Dual Zone Garage używa kolorów firmy. Wzór pokazuje wybrane pola sprzedawcy.",
             ),
             Page::Preferences => (
                 "Personalizacja",
@@ -123,7 +123,13 @@ impl Workspace {
                 .child(img(self.mark.clone()).size(px(52.))).child(heading().child("Dual Zone Garage"))
                 .child(concat!("Wersja testowa ",env!("CARGO_PKG_VERSION"),"  ·  Windows x64"))
                 .child(caption(t).child("Lokalny generator faktur  ·  Rust, GPUI Kit, SQLite"))
-                .child("Dane są przechowywane na tym komputerze. Użytkownik odpowiada za kopie i weryfikację danych przed wystawieniem.")),
+                .child("Dane są przechowywane na tym komputerze. Użytkownik odpowiada za kopie i weryfikację danych przed wystawieniem.")
+                .child(button("font-license", if self.show_font_license {"Ukryj licencję"} else {"Lato   ·   Licencja czcionki"},false)
+                    .on_click(cx.listener(|v, _, _, cx| {
+                        v.show_font_license = !v.show_font_license;
+                        cx.notify();
+                    })))
+                .when(self.show_font_license, |panel| panel.child(caption(t).child(dualzone_garage_lib::services::document::LATO_LICENSE)))),
             _=>return p,
         };
         let mut intro = div()

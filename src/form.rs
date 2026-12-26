@@ -134,7 +134,11 @@ pub fn choices(key: &str) -> &'static [(&'static str, &'static str)] {
             ("monthly", "Co miesiąc"),
             ("never", "Nigdy"),
         ],
-        "template" => &[("classic", "Klasyczny"), ("modern", "DZG")],
+        "template" => &[
+            ("classic", "Classic"),
+            ("modern", "Modern"),
+            ("dzg", "Dual Zone Garage"),
+        ],
         "theme" => &[
             ("dark", "Ciemny"),
             ("light", "Jasny"),

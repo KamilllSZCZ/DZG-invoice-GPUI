@@ -526,6 +526,75 @@ fn upgrade_v5_and_restore_its_zip_without_changing_originals() {
 }
 
 #[test]
+fn pre_070_garage_preference_is_distinct_from_current_modern() {
+    let (_temp, db, draft) = setup();
+    db.with_connection(|c| {
+        c.execute(
+            r#"INSERT INTO settings (key, value_json) VALUES ('appearance', '{"template":"modern"}')"#,
+            [],
+        )?;
+        Ok(())
+    }).unwrap();
+    let mut appearance = settings::get_settings(&db).unwrap().appearance;
+    assert_eq!(appearance.template.as_deref(), Some("dzg"));
+    assert_eq!(preview(&db, &draft).unwrap().appearance, appearance);
+    assert_eq!(issue(&db, None, &draft).unwrap().appearance, appearance);
+    appearance.template = Some("modern".into());
+    settings::save_appearance_settings(&db, appearance.clone()).unwrap();
+    assert_eq!(preview(&db, &draft).unwrap().appearance, appearance);
+    assert_eq!(issue(&db, None, &draft).unwrap().appearance, appearance);
+    assert_eq!(
+        issued(&db, 1).unwrap().appearance.template.as_deref(),
+        Some("dzg")
+    );
+}
+
+#[test]
+fn issued_layout_and_logo_survive_settings_changes_and_restore() {
+    use dualzone_garage_lib::models::invoice::DocumentLayout;
+
+    let (temp, db, draft) = setup();
+    let source = temp.path().join("test-logo.png");
+    image::RgbImage::from_pixel(120, 40, image::Rgb([255, 111, 0]))
+        .save(&source)
+        .unwrap();
+    settings::set_company_logo(&db, source).unwrap();
+    let mut appearance = DocumentAppearanceSettings {
+        template: Some("dzg".into()),
+        show_logo: Some(true),
+        ..Default::default()
+    };
+    settings::save_appearance_settings(&db, appearance.clone()).unwrap();
+    let proof = preview(&db, &draft).unwrap();
+    let original = issue(&db, None, &draft).unwrap();
+    assert_eq!(proof.layout, DocumentLayout::A4V1);
+    assert_eq!(original.layout, proof.layout);
+    assert_eq!(original.appearance, appearance);
+    assert!(proof.logo.is_some());
+    assert_eq!(original.logo, proof.logo);
+    let pixels = Document::new(&original).unwrap().png(0, 1).unwrap();
+
+    appearance.template = Some("modern".into());
+    settings::save_appearance_settings(&db, appearance.clone()).unwrap();
+    settings::remove_company_logo(&db).unwrap();
+    let next = preview(&db, &draft).unwrap();
+    assert_eq!(next.appearance, appearance);
+    assert!(next.logo.is_none());
+    let check_snapshot = || {
+        let saved = issued(&db, 1).unwrap();
+        assert_eq!(saved.layout, original.layout);
+        assert_eq!(saved.logo, original.logo);
+        assert_eq!(saved.appearance, original.appearance);
+        assert!(Document::new(&saved).unwrap().png(0, 1).unwrap() == pixels);
+    };
+    check_snapshot();
+    let path = temp.path().join("invoices.zip");
+    let archive = backup::create_backup(&db, path.clone()).unwrap();
+    backup::restore_backup(&db, path, true, &archive.fingerprint).unwrap();
+    check_snapshot();
+}
+
+#[test]
 fn largest_net_price_remains_printable_at_the_upper_boundary() {
     let (_temp, db, mut d) = setup();
     let line = &mut d.lines[0];

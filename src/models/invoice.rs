@@ -51,8 +51,18 @@ impl Draft {
         }
     }
 }
+// Missing on snapshots issued before 0.7. Keep their original renderer.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DocumentLayout {
+    #[default]
+    Legacy,
+    A4V1,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Invoice {
+    #[serde(default)]
+    pub layout: DocumentLayout,
     pub number: String,
     pub seller: SellerProfile,
     pub appearance: DocumentAppearanceSettings,

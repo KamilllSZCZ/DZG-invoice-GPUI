@@ -201,6 +201,7 @@ pub fn preview(db: &DatabaseState, d: &Draft) -> Result<Invoice, AppError> {
         ));
     }
     Ok(Invoice {
+        layout: DocumentLayout::A4V1,
         number: "• PODGLĄD • BEZ NUMERU".into(),
         data: d.clone(),
         seller,
@@ -237,8 +238,7 @@ pub fn issue(db: &DatabaseState, id: Option<i64>, d: &Draft) -> Result<Invoice, 
                     "Uzupełnij nazwę i adres sprzedawcy w danych firmy.",
                 ));
             }
-            let appearance: DocumentAppearanceSettings =
-                settings::read_json(&tx, "appearance")?.unwrap_or_default();
+            let appearance = settings::read_appearance(&tx)?;
             let number = numbering::allocate_number_in_transaction(
                 &tx,
                 &DocumentTypeKey::invoice(),
@@ -247,6 +247,7 @@ pub fn issue(db: &DatabaseState, id: Option<i64>, d: &Draft) -> Result<Invoice, 
             )?
             .formatted_number;
             let invoice = Invoice {
+                layout: DocumentLayout::A4V1,
                 data: d.clone(),
                 seller,
                 number,

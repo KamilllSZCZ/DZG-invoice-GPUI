@@ -111,11 +111,15 @@ impl FileAction {
 }
 pub fn print_document(
     doc: &dualzone_garage_lib::services::document::Document,
+    options: dualzone_garage_lib::services::document::PrintOptions,
 ) -> Result<bool, AppError> {
     use std::os::windows::process::CommandExt;
     let dir = tempfile::tempdir()?;
     for n in 0..doc.count() {
-        std::fs::write(dir.path().join(format!("{n:08}.png")), doc.png(n, 2)?)?;
+        std::fs::write(
+            dir.path().join(format!("{n:08}.png")),
+            doc.print_png(n, options)?,
+        )?;
     }
     let system = std::path::PathBuf::from(
         std::env::var_os("SystemRoot")
