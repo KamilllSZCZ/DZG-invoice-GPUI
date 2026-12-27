@@ -9,7 +9,7 @@ use dualzone_garage_lib::{
 };
 use gpui_kit::component::{
     Disableable, Sizable,
-    input::{IndentInline, InputState, OutdentInline, Textarea, TextareaState},
+    input::{InputState, TextareaState},
 };
 #[derive(Clone, Copy)]
 enum LineAction {
@@ -39,20 +39,6 @@ fn multiline(value: String, w: &mut Window, cx: &mut Context<Workspace>) -> Enti
     })
     .detach();
     field
-}
-fn notes_field(field: &Entity<TextareaState>) -> Div {
-    // In a form Tab and Shift+Tab move focus instead of indenting the document.
-    div()
-        .w_full()
-        .capture_action(|_: &IndentInline, w, cx| {
-            cx.stop_propagation();
-            w.focus_next(cx);
-        })
-        .capture_action(|_: &OutdentInline, w, cx| {
-            cx.stop_propagation();
-            w.focus_prev(cx);
-        })
-        .child(Textarea::new(field))
 }
 fn value(f: &Field, cx: &App) -> String {
     f.read(cx).value().to_string()
@@ -302,10 +288,24 @@ impl Workspace {
         let view = cx.weak_entity();
         let items = std::rc::Rc::new(rows);
         let search = cx.new(|cx| InputState::new(w, cx).placeholder("Szukaj w kartotece…"));
-        cx.subscribe_in(&search, w, |_, _, ev, w, cx| {
-            if matches!(ev, gpui_kit::component::input::InputEvent::Change) {
-                cx.notify();
-                w.refresh();
+        let choices = items.clone();
+        let focus = search.clone();
+        cx.subscribe_in(&search, w, move |v, field, ev, w, cx| {
+            use gpui_kit::component::input::InputEvent;
+            if !w.has_active_dialog(cx) {
+                return;
+            }
+            match ev {
+                InputEvent::Change => w.refresh(),
+                InputEvent::PressEnter { .. } => {
+                    let query = field.read(cx).value();
+                    if let Some((id, entry)) = choices.iter().find(|(_, item)| item.matches(&query))
+                    {
+                        w.close_dialog(cx);
+                        v.choose_entry(editor_id, *id, entry.clone(), w, cx);
+                    }
+                }
+                _ => (),
             }
         })
         .detach();
@@ -358,45 +358,24 @@ impl Workspace {
                                 .child(caption(t).child(detail)),
                         )
                         .child(
-                            button(("pick", i), "Wybierz", false).on_click(move |_, w, cx| {
-                                if !w.has_active_dialog(cx) {
-                                    return;
-                                }
-                                w.close_dialog(cx);
-                                let _ = view.update(cx, |v, cx| {
-                                    let Some(ed) = v
-                                        .editor
-                                        .as_mut()
-                                        .filter(|ed| ed.fields[5].entity_id() == editor_id)
-                                    else {
+                            button(("pick", i), "Wybierz", false)
+                                .accessibility_label(format!("Wybierz {}", item.name()))
+                                .on_click(move |_, w, cx| {
+                                    if !w.has_active_dialog(cx) {
                                         return;
-                                    };
-                                    let Some((id, item)) = items.get(i).cloned() else {
-                                        return;
-                                    };
-                                    match item {
-                                        Entry::Customer(c) => ed.set_buyer(id, c, w, cx),
-                                        Entry::Item(a) => ed.add_line(
-                                            Line {
-                                                name: a.name,
-                                                unit: a.unit,
-                                                quantity: "1".into(),
-                                                net_price: display_price(a.price_grosz),
-                                                tax: a.tax_label,
-                                                ..Default::default()
-                                            },
-                                            w,
-                                            cx,
-                                        ),
                                     }
-
-                                    v.changed(cx);
-                                });
-                            }),
+                                    w.close_dialog(cx);
+                                    let _ = view.update(cx, |v, cx| {
+                                        if let Some((id, entry)) = items.get(i) {
+                                            v.choose_entry(editor_id, *id, entry.clone(), w, cx);
+                                        }
+                                    });
+                                }),
                         ),
                 );
             }
             dialog
+                .on_ok(|_, _, _| false)
                 .title(heading().child(title))
                 .w(px(560.))
                 .child(search_input(&search, "Szukaj w kartotece", t))
@@ -406,6 +385,45 @@ impl Workspace {
                         .on_click(|_, w, cx| w.close_dialog(cx)),
                 )
         });
+        w.on_next_frame(move |w, cx| {
+            if w.has_active_dialog(cx) {
+                focus.update(cx, |field, cx| field.focus(w, cx));
+            }
+        });
+    }
+    fn choose_entry(
+        &mut self,
+        editor_id: EntityId,
+        id: i64,
+        item: Entry,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(ed) = self
+            .editor
+            .as_mut()
+            .filter(|ed| ed.fields[5].entity_id() == editor_id)
+        else {
+            return;
+        };
+
+        match item {
+            Entry::Customer(c) => ed.set_buyer(id, c, w, cx),
+            Entry::Item(a) => ed.add_line(
+                Line {
+                    name: a.name,
+                    unit: a.unit,
+                    quantity: "1".into(),
+                    net_price: display_price(a.price_grosz),
+                    tax: a.tax_label,
+                    ..Default::default()
+                },
+                w,
+                cx,
+            ),
+        }
+
+        self.changed(cx);
     }
     fn store_buyer(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         let Some(ed) = &self.editor else { return };
@@ -761,7 +779,8 @@ impl Workspace {
                         )),
                 )
                 .child(
-                    labelled("Opis pozycji (opcjonalny)", cx).child(notes_field(&l.description)),
+                    labelled("Opis pozycji (opcjonalny)", cx)
+                        .child(notes_field(&l.description, "Opis pozycji")),
                 );
             match calculated {
                 Ok(calc) => {
@@ -811,7 +830,7 @@ impl Workspace {
                 .p_4()
                 .gap_2()
                 .child(heading().child("Dodatkowe uwagi na fakturze"))
-                .child(notes_field(&ed.extra_notes)),
+                .child(notes_field(&ed.extra_notes, "Dodatkowe uwagi na fakturze")),
         )
     }
 }

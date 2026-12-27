@@ -6,7 +6,7 @@
 </p>
 
 <p align="center">
-  <code>Wydanie testowe 0.8.0</code> &nbsp; <code>Windows x64</code> &nbsp; <code>Rust + GPUI</code> &nbsp; <code>SQLite</code>
+  <code>Wydanie testowe 0.9.0</code> &nbsp; <code>Windows x64</code> &nbsp; <code>Rust + GPUI</code> &nbsp; <code>SQLite</code>
 </p>
 
 <p align="center">
@@ -35,13 +35,13 @@ Jeśli masz gotowe wydanie, wybierz jeden z dwóch plików w lokalnym katalogu `
 
 | Wariant | Plik | Sposób uruchomienia |
 | --- | --- | --- |
-| **Instalator MSI** | `DualZoneGarage-0.8.0-x64.msi` | Zainstaluj program na swoim koncie Windows i otwórz go z menu Start. |
+| **Instalator MSI** | `DualZoneGarage-0.9.0-x64.msi` | Zainstaluj program na swoim koncie Windows i otwórz go z menu Start. |
 | **Bez instalacji** | `dualzone-garage.exe` | Uruchom plik bezpośrednio. |
 
 Pakiet testowy nie jest podpisany cyfrowo.
 
 > [!IMPORTANT]
-> Oba warianty korzystają z tego samego profilu. Przed pierwszym uruchomieniem na istniejącej bazie zamknij program i [skopiuj cały profil](#dane-i-kopie-zapasowe). Wersje 0.6.0, 0.7.0 i 0.8.0 używają **schematu 6**. Przed migracją starszej bazy program tworzy i sprawdza kopię bezpieczeństwa. Wersja 0.5.0 nie otworzy schematu 6, a 0.6.0 nie obsługuje nowych szablonów. Do powrotu użyj kopii sprzed aktualizacji.
+> Oba warianty korzystają z tego samego profilu. Przed pierwszym uruchomieniem na istniejącej bazie zamknij program i [skopiuj cały profil](#dane-i-kopie-zapasowe). Wersje 0.6.0, 0.7.0, 0.8.0 i 0.9.0 używają **schematu 6**. Przed migracją starszej bazy program tworzy i sprawdza kopię bezpieczeństwa. Wersja 0.5.0 nie otworzy schematu 6, a 0.6.0 nie obsługuje nowych szablonów. Do powrotu użyj kopii sprzed aktualizacji.
 
 ## Praca z interfejsem
 
@@ -51,6 +51,24 @@ Pakiet testowy nie jest podpisany cyfrowo.
 - **Wyszukiwanie** — w historii i kartotekach użyj przycisku **Szukaj** albo klawisza Enter. Listy mają po 10 wyników na stronie. Wybierz **Faktury** lub **Wersje robocze** i kliknij nagłówek kolumny, aby zmienić sortowanie. W kartotece kontrahentów ikona **↗** otwiera dane kontaktowe i powiązane dokumenty.
 - **Przywracanie ustawień** — w wybranej sekcji użyj **Przywróć domyślne**, sprawdź formularz i zapisz zmiany. Funkcja obejmuje wartości domyślne, numerację, wygląd dokumentów i personalizację.
 - **Powiadomienia** — potwierdzenia znikają po kilku sekundach. Komunikat błędu możesz zamknąć przyciskiem **×**.
+
+### Skróty klawiaturowe
+
+Naciśnij **Ctrl + K** lub wybierz lupę na górnym pasku. Wpisz fragment nazwy, np. „numer”, i zatwierdź pierwszy wynik klawiszem **Enter**. Inny wynik wybierzesz klawiszem **Tab**. Listę skrótów znajdziesz również w **Pomocy**.
+
+| Skrót | Działanie |
+| --- | --- |
+| **Ctrl + N** | Otwiera nową fakturę. Przy niezapisanych zmianach program pyta o ich odrzucenie. |
+| **Ctrl + S** | Zapisuje szkic bez nadawania numeru albo zmiany w formularzu. |
+| **Ctrl + P** | Otwiera systemowe okno drukowania z podglądu wystawionej faktury. Domyślne ustawienia to kolor i 300 dpi. |
+| **Ctrl + F** | Zaznacza tekst wyszukiwania na bieżącej liście. Z innych ekranów przechodzi do faktur. |
+| **Ctrl + ,** | Otwiera dane firmy w ustawieniach. |
+| **Esc** | Zamyka dialog, podgląd lub komunikat. W formularzu anuluje edycję z ochroną niezapisanych zmian. |
+| **Tab** i **Shift + Tab** | Przenoszą fokus do następnej lub poprzedniej kontrolki, również w polach wielowierszowych. |
+| **Ctrl + C**, **X**, **V** | Z przytrzymanym Ctrl kolejno kopiują, wycinają i wklejają tekst. |
+| **Ctrl + Z**, **Ctrl + Y** | Cofają i ponawiają edycję tekstu. |
+
+Przy powrocie do listy w tej samej sesji program pamięta stronę i przewinięcie. Po ponownym uruchomieniu przywraca położenie i rozmiar okna, zwinięcie menu oraz ostatnie zastosowane filtry i sortowanie każdej listy. Gdy brakuje dokumentu, wybierz **Wyczyść**. W kartotece usuń tekst wyszukiwania, naciśnij Enter i w razie potrzeby wybierz **Wszystkie**.
 
 ## Pierwsza faktura
 
@@ -119,6 +137,8 @@ Aplikacja przechowuje profil lokalnie. Aby go otworzyć, wklej poniższą ście�
 - **Przed aktualizacją** zamknij aplikację i skopiuj cały katalog profilu w bezpieczne miejsce.
 - **Podczas pracy** korzystaj z kopii ZIP. Program sprawdza integralność archiwum i prosi o potwierdzenie przed odtworzeniem danych.
 - **Po odinstalowaniu** przez MSI profil pozostaje na dysku.
+
+Plik `view.json` w profilu przechowuje ustawienia widoku, w tym tekst zastosowanych filtrów, który może zawierać nazwę klienta lub numer faktury. Plik jest lokalny i pozostaje poza ZIP. Po odtworzeniu kopii program resetuje filtry. Aby przywrócić domyślny układ, zamknij aplikację i zmień nazwę samego pliku `view.json`.
 
 ### Jak ustawić kopie automatyczne
 
@@ -210,7 +230,26 @@ cargo test --locked --bin dualzone-garage renders_all_pages -- --ignored --nocap
 
 Test sprawdza 16 widoków w trzech motywach i obu gęstościach, wpisywanie tekstu i zmianę fokusu, szybką nawigację, ponowne kliknięcia, próbę zamknięcia podczas operacji oraz zapis szkicu, anulowanie, wystawienie z testowym potwierdzeniem i podgląd. W sekcji kopii kontroluje utworzenie ZIP, zmianę częstotliwości i limitu oraz integralność dokumentów. W podglądzie sprawdza zmianę strony, miniatury, zachowanie powiększenia i granice obrazu po dopasowaniu. Po zamknięciu testowego okna bez odrzucania zmian sprawdza odzyskanie ostatniej edycji w ponownie otwartej bazie.
 
+Test sprawdza również skróty w aktywnym polu tekstowym, cofanie i ponawianie, wyszukiwanie funkcji, zamknięcie dialogu oraz powrót do filtrów i przewinięcia. Opcjonalna zmienna `DZ_TEST_CLIPBOARD=1` włącza kopiowanie, wycinanie i wklejanie testowego tekstu. Używaj jej na testowym pulpicie. Test próbuje odtworzyć poprzednią zawartość schowka obsługiwaną przez GPUI.
+
 Zmienna `DZ_TEST_SCALE` w teście ustawia rozmiar okna odpowiadający przestrzeni dostępnej na ekranie Full HD. Przyjmuje procent od `100` do `200` lub `minimum` dla okna 680 × 440. Test nie zmienia ustawień DPI Windows.
+
+</details>
+
+<details>
+<summary><strong>Wydajność rejestru, PDF i interfejsu</strong></summary>
+
+```powershell
+cargo test --locked --test invoice_flow large_register_and_pdf -- --ignored --nocapture
+$env:DZ_PERF_ROUNDS = '1200'
+try {
+    cargo test --locked --bin dualzone-garage renders_all_pages -- --ignored --nocapture
+} finally {
+    Remove-Item Env:DZ_PERF_ROUNDS
+}
+```
+
+[Pierwsza próba](tests/invoice_flow/performance.rs) mierzy jednostronicowy PDF i odczyty z tymczasowej bazy przy 10, 50 i 100 tys. dokumentów. Każdy pomiar obejmuje pięć powtórzeń. [Druga próba](src/ui/performance.rs) dodaje do testu GPUI 300 klatek przewijania Pomocy oraz po sześć zmian widoku na rundę. Wymaga widocznego okna. [Wyniki i warunki pomiarów](PROJECT_PLAN.md#testy-i-wyniki) dotyczą konkretnego komputera.
 
 </details>
 

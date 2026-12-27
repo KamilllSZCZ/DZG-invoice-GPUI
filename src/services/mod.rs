@@ -7,3 +7,4 @@ pub mod numbering;
 pub mod recovery;
 pub mod register;
 pub mod settings;
+pub mod view;

@@ -228,7 +228,11 @@ impl Workspace {
                     .on_click(cx.listener(|v, _, w, cx| v.jump(Page::Invoice, w, cx))),
             );
         }
-        bar.child(quick)
+        bar.child(
+            tool("commands", Glyph::Search, "Szukaj funkcji (Ctrl + K)")
+                .on_click(cx.listener(|v, _, w, cx| v.commands(w, cx))),
+        )
+        .child(quick)
     }
     pub(super) fn toast(&self, cx: &Context<Self>) -> impl IntoElement {
         let t = Theme::global(cx);

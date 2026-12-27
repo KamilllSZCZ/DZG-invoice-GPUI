@@ -5,11 +5,11 @@ use dualzone_garage_lib::{
     services::{numbering, settings},
 };
 use gpui_kit::{
-    component::input::{InputState, Textarea, TextareaState},
+    component::input::{InputState, TextareaState},
     *,
 };
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Page {
     Home,
     Invoice,
@@ -354,7 +354,10 @@ impl Form {
                 };
                 Some(text_input(e, label, kind, cx).into_any_element())
             }
-            Control::Multi(e) => Some(Textarea::new(e).into_any_element()),
+            Control::Multi(e) => Some(
+                crate::ui::controls::notes_field(e, self.page.fields().get(i)?.1)
+                    .into_any_element(),
+            ),
             _ => None,
         }
     }

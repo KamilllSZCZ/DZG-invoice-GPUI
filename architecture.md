@@ -49,6 +49,9 @@ Warstwy działają w jednym procesie aplikacji. Do wydruku program uruchamia pom
 - [Dokument](src/services/document.rs) korzysta z zapisanego układu i migawki przy podglądzie, eksporcie oraz druku. Zachowaj obsługę starszych dokumentów.
 - [Odzyskiwanie](src/services/recovery.rs) przechowuje niezapisane zmiany niezależnie od szkicu. [Kopie](src/services/backup.rs) tworzą i kontrolują ZIP, a [harmonogram](src/services/backup/schedule.rs) zarządza terminami, historią i retencją. [Widok kopii](src/ui/backups.rs) uruchamia kontrolę terminu w tle.
 
+- [Obsługa klawiatury](src/ui/shortcuts.rs) kieruje polecenia do tych samych metod `Workspace` co przyciski. Respektuje aktywny dialog, klawisze edycji i AltGr. Wybór funkcji używa definicji menu z [form.rs](src/form.rs).
+- [Ustawienia widoku](src/services/view.rs) są wczytywane przed otwarciem okna. [Warstwa GPUI](src/ui/view.rs) dopasowuje zapisane współrzędne do dostępnych monitorów. Po sprawdzeniu niezapisanych zmian zleca atomowy zapis w tle. Dla każdej listy zapamiętuje się filtry po udanym odczycie. Numer strony i przewinięcie należą tylko do bieżącej sesji.
+
 ## 4. Magazyny danych
 
 Profil znajduje się w `%APPDATA%\pl.dualzonegarage.invoices`. Pełną listę plików i migracji zawiera [plan projektu](PROJECT_PLAN.md#profil-i-migracje).
@@ -59,6 +62,7 @@ Profil znajduje się w `%APPDATA%\pl.dualzonegarage.invoices`. Pełną listę pl
 | `invoices`, `draft_recovery` | Szkice, niezmienne migawki faktur i ostatni zapis awaryjny |
 | `numbering_series`, `issued_numbers`, `period_counters` | Serie, zajęte numery i liczniki okresów |
 | `data/assets/` | Zarządzane pliki firmy powiązane z bazą |
+| `view.json` | Lokalne położenie i rozmiar okna, stan menu, sortowanie i tekst filtrów. Poza ZIP. Brak lub błąd odczytu przywraca ustawienia domyślne. |
 | `backups.json`, `backups/`, `recovery/` | Lokalny harmonogram i historia, domyślny katalog automatycznych ZIP oraz osobne kopie bezpieczeństwa |
 | `work/` | Prywatne katalogi robocze operacji na archiwach i stronach wydruku |
 
@@ -81,7 +85,7 @@ Aplikacja działa offline. `rfd` obsługuje systemowe dialogi. `resvg`, `svg2pdf
 
 ## 8. Środowisko programistyczne i testy
 
-Wymagane są Rust stable MSVC, Windows SDK, narzędzia C++ oraz CMake. Użyj [instrukcji kompilacji](README.md#kompilacja-i-testy) i [macierzy kontroli](AGENTS.md#weryfikacja-po-zmianach). Regresje obejmują [wystawianie](tests/invoice_flow.rs), [dokumenty A4](tests/document_output.rs), [awarie i odzyskiwanie](tests/data_safety.rs) oraz testy modułów. Próby GPUI wymagają pulpitu Windows.
+Wymagane są Rust stable MSVC, Windows SDK, narzędzia C++ oraz CMake. Użyj [instrukcji kompilacji](README.md#kompilacja-i-testy) i [macierzy kontroli](AGENTS.md#weryfikacja-po-zmianach). Regresje obejmują [wystawianie](tests/invoice_flow.rs), [dokumenty A4](tests/document_output.rs), [awarie i odzyskiwanie](tests/data_safety.rs) oraz testy modułów. Próby GPUI wymagają pulpitu Windows. [Test dużego rejestru](tests/invoice_flow/performance.rs) i [pomiar nawigacji](src/ui/performance.rs) działają na profilach tymczasowych.
 
 ## 9. Dalsze etapy
 
@@ -94,7 +98,7 @@ Przy pracach nad ergonomią i wydajnością zachowaj obsługę klawiatury, ochro
 | Projekt | Dual Zone Garage |
 | Repozytorium | [KamilllSZCZ/DZG-invoice-GPUI](https://github.com/KamilllSZCZ/DZG-invoice-GPUI) |
 | Właściciel repozytorium | [KamilllSZCZ](https://github.com/KamilllSZCZ) |
-| Aktualizacja | 2026-12-27 · v0.8.0 |
+| Aktualizacja | 2026-12-27 · v0.9.0 |
 
 ## 11. Słownik
 

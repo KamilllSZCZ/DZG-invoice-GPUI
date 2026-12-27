@@ -122,7 +122,7 @@ impl Workspace {
         }
     }
 
-    fn output_preview(
+    pub(in crate::ui) fn output_preview(
         &mut self,
         print: Option<PrintOptions>,
         w: &mut Window,
@@ -133,6 +133,11 @@ impl Workspace {
         }
         let Some(doc) = self.history.preview.as_ref().map(|p| p.document.clone()) else {
             return;
+        };
+        self.progress = if print.is_some() {
+            "Przygotowywanie wydruku…"
+        } else {
+            "Zapisywanie pliku PDF…"
         };
         self.operation(
             w,
@@ -179,9 +184,7 @@ impl Workspace {
                 )
                 .small()
                 .on_click(cx.listener(|v, _, _, cx| {
-                    v.invalidate_query();
-                    v.history.preview = None;
-                    v.notice.clear();
+                    v.close_preview();
                     cx.notify()
                 })),
             )

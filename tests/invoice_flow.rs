@@ -11,6 +11,9 @@ use dualzone_garage_lib::{
     },
 };
 
+#[path = "invoice_flow/performance.rs"]
+mod performance;
+
 fn setup() -> (tempfile::TempDir, DatabaseState, Draft) {
     setup_profile("profile")
 }
@@ -79,12 +82,20 @@ fn interactive_invoice() {
     .unwrap();
     let id = dualzone_garage_lib::services::invoices::save(&db, None, &data).unwrap();
     drop(db);
-    let status = std::process::Command::new(env!("CARGO_BIN_EXE_dualzone-garage"))
+    let process = std::process::Command::new(env!("CARGO_BIN_EXE_dualzone-garage"))
         .env("APPDATA", temp.path())
-        .status()
+        .output()
         .unwrap();
-    assert!(status.success(), "{status}");
+    // A native UI Automation callback can panic as the process exits with code 0.
+    let stderr = String::from_utf8_lossy(&process.stderr);
+    assert!(
+        process.status.success() && !stderr.contains("panicked"),
+        "{} {stderr}",
+        process.status
+    );
     let db = DatabaseState::open_single_instance(temp.path().join(key)).unwrap();
+    let view = dualzone_garage_lib::services::view::load(&db);
+    assert!(view.window.is_some(), "window preferences were not saved");
     let invoice = issued(&db, id).expect("the original draft should have been issued");
     assert_eq!(invoice.number, "1/2028");
     assert_eq!(invoice.data.buyer, data.buyer);

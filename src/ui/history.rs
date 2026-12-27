@@ -22,11 +22,11 @@ mod preview;
 use preview::Preview;
 
 pub(super) struct History {
-    filters: [Entity<InputState>; 5],
+    pub(super) filters: [Entity<InputState>; 5],
     rows: Vec<Summary>,
     filter: Filter,
     count: usize,
-    page: usize,
+    pub(super) page: usize,
     preview: Option<Preview>,
     viewport: ScrollHandle,
 }
@@ -35,15 +35,31 @@ impl History {
         self.preview.is_some()
     }
     pub fn new(w: &mut Window, cx: &mut Context<Workspace>) -> Self {
+        Self::with_filter(Filter::default(), w, cx)
+    }
+    fn with_filter(filter: Filter, w: &mut Window, cx: &mut Context<Workspace>) -> Self {
         use gpui_kit::component::input::InputEvent;
-        let filters = [
+        let values = [
+            &filter.query,
+            &filter.from,
+            &filter.to,
+            &filter.buyer,
+            &filter.currency,
+        ];
+        let labels = [
             "Numer lub nabywca",
             "Od RRRR-MM-DD",
             "Do RRRR-MM-DD",
             "Kontrahent",
             "Waluta",
-        ]
-        .map(|s| cx.new(|cx| InputState::new(w, cx).placeholder(s)));
+        ];
+        let filters = std::array::from_fn(|i| {
+            cx.new(|cx| {
+                InputState::new(w, cx)
+                    .placeholder(labels[i])
+                    .default_value(values[i].clone())
+            })
+        });
         for f in &filters {
             cx.subscribe(f, |v, _, ev, cx| {
                 if !matches!(v.form.page, Page::History | Page::Drafts)
@@ -66,7 +82,7 @@ impl History {
         Self {
             filters,
             rows: vec![],
-            filter: Filter::default(),
+            filter,
             count: 0,
             page: 0,
             preview: None,
@@ -95,11 +111,15 @@ impl Workspace {
         match page {
             Page::Home => self.load_dashboard(cx),
             Page::History | Page::Drafts => {
-                self.history = History::new(w, cx);
-                if page == Page::Drafts {
-                    self.history.filter.sort = Sort::Recent;
-                }
-                self.load_documents(cx)
+                let mut filter = if page == Page::Drafts {
+                    self.preferences.drafts.clone()
+                } else {
+                    self.preferences.invoices.clone()
+                };
+                filter.issued = Some(page == Page::History);
+                self.history = History::with_filter(filter, w, cx);
+                let (page, offset) = self.positions.get(&page).copied().unwrap_or_default();
+                self.load_page(page, offset, cx)
             }
             _ => (),
         }
@@ -122,18 +142,41 @@ impl Workspace {
         self.document_page(0, cx);
     }
     fn document_page(&mut self, page: usize, cx: &mut Context<Self>) {
+        self.load_page(page, Point::default(), cx);
+    }
+    fn load_page(&mut self, page: usize, offset: Point<Pixels>, cx: &mut Context<Self>) {
         self.history.rows.clear();
         self.history.page = page;
         let filter = self.history.filter.clone();
         self.page_scroll.set_offset(Point::default());
         self.query(
             cx,
-            move |db| register::search(db, &filter, page, PAGE_SIZE),
-            |v, data| {
+            move |db| {
+                let mut data = register::search(db, &filter, page, PAGE_SIZE)?;
+                let valid = page.min(data.count.saturating_sub(1) / PAGE_SIZE);
+                if valid != page && data.count > 0 {
+                    data = register::search(db, &filter, valid, PAGE_SIZE)?;
+                }
+                Ok((filter, valid, data))
+            },
+            move |v, (filter, page, data)| {
+                if v.form.page == Page::History {
+                    v.preferences.invoices = filter;
+                } else {
+                    v.preferences.drafts = filter;
+                }
+                v.history.page = page;
+                v.page_scroll.set_offset(offset);
                 v.history.count = data.count;
                 v.history.rows = data.rows;
             },
         );
+    }
+
+    pub(super) fn close_preview(&mut self) {
+        self.history.preview = None;
+        self.notice.clear();
+        self.error = false;
     }
 
     pub(super) fn open_document(
@@ -144,6 +187,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         if issued {
+            self.progress = "Przygotowywanie podglądu faktury…";
             self.operation(
                 w,
                 cx,
@@ -169,6 +213,21 @@ impl Workspace {
         }
     }
 
+    pub(super) fn submit_invoice(&mut self, issue: bool, w: &mut Window, cx: &mut Context<Self>) {
+        if let Err(e) = self.submit(
+            issue,
+            |v, message, id, data, w, cx| {
+                v.ask(message, w, cx, move |v, w, cx| {
+                    v.finish_issue(id, data, w, cx)
+                })
+            },
+            w,
+            cx,
+        ) {
+            self.fail(e, cx)
+        }
+        cx.notify();
+    }
     fn submit(
         &mut self,
         issue: bool,
@@ -189,6 +248,7 @@ impl Workspace {
         let id = ed.id;
         if !issue {
             self.pause_autosave();
+            self.progress = "Zapisywanie szkicu…";
             self.operation(
                 w,
                 cx,
@@ -263,6 +323,7 @@ impl Workspace {
             return;
         }
         self.pause_autosave();
+        self.progress = "Wystawianie faktury…";
         self.operation(
             w,
             cx,
@@ -278,7 +339,6 @@ impl Workspace {
                 ))
             },
             |v, (number, preview, next, series), w, cx| {
-                v.history = History::new(w, cx);
                 v.navigate(Page::History, w, cx);
                 v.apply_number(next, cx);
                 match series {
@@ -317,19 +377,7 @@ impl Workspace {
         for (label, issue) in [("Zapisz szkic", false), ("Wystaw fakturę", true)] {
             b = b.child(
                 button(label, label, issue).on_click(cx.listener(move |v, _, w, cx| {
-                    if let Err(e) = v.submit(
-                        issue,
-                        |v, message, id, data, w, cx| {
-                            v.ask(message, w, cx, move |v, w, cx| {
-                                v.finish_issue(id, data, w, cx)
-                            })
-                        },
-                        w,
-                        cx,
-                    ) {
-                        v.fail(e, cx)
-                    }
-                    cx.notify();
+                    v.submit_invoice(issue, w, cx);
                 })),
             );
         }
@@ -441,10 +489,19 @@ impl Workspace {
                             v.load_documents(cx)
                         })),
                     )
-                    .child(
-                        button("clear", "Wyczyść", false)
-                            .on_click(cx.listener(|v, _, w, cx| v.navigate(v.form.page, w, cx))),
-                    ),
+                    .child(button("clear", "Wyczyść", false).on_click(cx.listener(
+                        |v, _, w, cx| {
+                            let page = v.form.page;
+                            if page == Page::History {
+                                v.preferences.invoices = Filter::default();
+                            } else {
+                                v.preferences.drafts = ViewPreferences::default().drafts;
+                            }
+                            v.history.page = 0;
+                            v.page_scroll.set_offset(Point::default());
+                            v.navigate(page, w, cx);
+                        },
+                    ))),
             );
         p = p.child(filters);
         if self.loading {
@@ -508,6 +565,12 @@ impl Workspace {
             let id = item.id;
             let view = cx.weak_entity();
             let menu = tool(("actions", id as usize), Glyph::Ellipsis, "Akcje dokumentu")
+                .accessibility_label(format!(
+                    "Akcje dokumentu {}",
+                    item.number
+                        .clone()
+                        .unwrap_or_else(|| format!("Szkic #{id}"))
+                ))
                 .dropdown_menu_with_anchor(Anchor::TopRight, move |mut menu, _, _| {
                     let actions: &[(&str, Action)] = if issued {
                         &[
@@ -564,6 +627,11 @@ impl Workspace {
                                 },
                                 if issued { "Podgląd" } else { "Edytuj" },
                             )
+                            .accessibility_label(if let Some(number) = &item.number {
+                                format!("Podgląd faktury {number}")
+                            } else {
+                                format!("Edytuj szkic #{id}")
+                            })
                             .on_click(
                                 cx.listener(move |v, _, w, cx| v.open_document(id, issued, w, cx)),
                             ),

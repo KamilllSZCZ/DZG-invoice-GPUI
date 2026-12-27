@@ -2,9 +2,12 @@ pub(crate) mod controls;
 mod dashboard;
 mod design;
 mod shell;
+mod shortcuts;
+mod view;
 use controls::*;
 pub use design::apply_theme;
 use design::*;
+use dualzone_garage_lib::services::view::Preferences as ViewPreferences;
 use gpui_kit::{
     assets::IconName as Glyph,
     component::{
@@ -12,11 +15,14 @@ use gpui_kit::{
         button::{Button, ButtonVariants},
     },
 };
+pub(crate) use view::window_bounds;
 mod autosave;
 mod backups;
 mod directory;
 mod editor;
 mod history;
+#[cfg(test)]
+mod performance;
 mod preferences;
 use crate::{
     diagnostics,
@@ -65,6 +71,7 @@ pub struct Workspace {
     list: directory::DirectoryList,
     db: Arc<DatabaseState>,
     dialog_open: bool,
+    progress: &'static str,
     query_id: u64,
     loading: bool,
     saved: AppSettings,
@@ -76,6 +83,8 @@ pub struct Workspace {
     preview: String,
     mark: Arc<Image>,
     collapsed: bool,
+    preferences: ViewPreferences,
+    positions: std::collections::HashMap<Page, (usize, Point<Pixels>)>,
     show_font_license: bool,
     page_scroll: ScrollHandle,
 }
@@ -86,6 +95,7 @@ impl Workspace {
         saved: AppSettings,
         assets: Assets,
         recovered: Option<i64>,
+        preferences: ViewPreferences,
         w: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -96,6 +106,7 @@ impl Workspace {
             }
         })
         .detach();
+        Self::install_shortcuts(w, cx);
         let view = cx.weak_entity();
         w.on_window_should_close(cx, move |w, cx| {
             let Some(view) = view.upgrade() else {
@@ -116,6 +127,7 @@ impl Workspace {
             list: directory::DirectoryList::new(w, cx),
             db: Arc::new(db),
             dialog_open: false,
+            progress: "Trwa operacja…",
             query_id: 0,
             loading: false,
             saved,
@@ -129,7 +141,9 @@ impl Workspace {
                 ImageFormat::Svg,
                 include_bytes!("../installer/garage.svg").to_vec(),
             )),
-            collapsed: false,
+            collapsed: preferences.collapsed,
+            preferences,
+            positions: Default::default(),
             show_font_license: false,
             page_scroll: ScrollHandle::new(),
         };
@@ -150,10 +164,7 @@ impl Workspace {
             w.close_dialog(cx);
             return false;
         }
-        if self.can_leave(cx) && !self.has_checkpoint() {
-            return true;
-        }
-        self.confirm_discard(w, cx, |_, w, _| w.remove_window());
+        self.confirm_discard(w, cx, Self::save_and_close);
         false
     }
 
@@ -183,6 +194,7 @@ impl Workspace {
                 if let Some(view) = view.upgrade() {
                     view.update(cx, |v, cx| {
                         v.dialog_open = false;
+                        v.progress = "Trwa operacja…";
                         if let Some(handle) = focus {
                             w.focus(&handle, cx);
                         }
@@ -383,6 +395,7 @@ impl Workspace {
             Err(e) => return self.fail(e, cx),
         };
         let parent = self.form.page.parent();
+        self.progress = "Zapisywanie zmian…";
         self.operation(
             w,
             cx,
@@ -447,6 +460,9 @@ impl Workspace {
                         if let Some(assets) = assets {
                             if let Some(saved) = saved {
                                 v.history = history::History::new(w, cx);
+                                v.list = directory::DirectoryList::new(w, cx);
+                                v.positions.clear();
+                                v.preferences = ViewPreferences::default();
                                 v.reload(saved, assets, w, cx);
                             } else {
                                 v.apply_assets(assets, cx);
@@ -556,7 +572,7 @@ impl Render for Workspace {
                     .flex_1()
                     .items_center()
                     .justify_center()
-                    .child(card(t).p_2().child(loading(t, "Trwa operacja…"))),
+                    .child(card(t).p_2().child(loading(t, self.progress))),
             );
         }
         let page = self.form.page;
@@ -779,7 +795,8 @@ fn step_when_ready(
         match step {
             0..=11 => history::exercise_documents(&view, w, cx, step),
             12..=14 => backups::exercise(&view, w, cx, step),
-            15 => return editor::exercise_focused_dialog(&view, w, cx),
+            15..=31 => shortcuts::exercise(&view, w, cx, step),
+            32 => return editor::exercise_focused_dialog(&view, w, cx),
             _ => unreachable!(),
         }
         step_when_ready(view, w, step + 1, start);
@@ -788,6 +805,19 @@ fn step_when_ready(
 
 #[cfg(test)]
 pub fn smoke_test(view: Entity<Workspace>, window: &mut Window, cx: &mut App) {
+    if let Some(rounds) = std::env::var("DZ_PERF_ROUNDS")
+        .ok()
+        .and_then(|v| v.parse::<usize>().ok())
+        .filter(|n| (1..=10000).contains(n))
+    {
+        performance::measure(view, window, rounds);
+    } else {
+        scenarios(view, window, cx);
+    }
+}
+
+#[cfg(test)]
+fn scenarios(view: Entity<Workspace>, window: &mut Window, cx: &mut App) {
     window.defer(cx, move |w, cx| {
         let original = view.read(cx).saved.preferences.clone();
         for theme in ["dark", "light", "system"] {

@@ -1,7 +1,7 @@
 use super::*;
 use gpui_kit::component::{
     Disableable, Sizable,
-    input::{Input, InputState},
+    input::{IndentInline, Input, InputState, OutdentInline, Textarea, TextareaState},
     menu::{DropdownMenu, PopupMenuItem},
     popover::Popover,
 };
@@ -96,6 +96,20 @@ pub(crate) fn payment_menu(
             menu
         })
         .into_any_element()
+}
+pub(crate) fn notes_field(field: &Entity<TextareaState>, label: &'static str) -> Div {
+    // In a form Tab and Shift+Tab move focus instead of indenting the document.
+    div()
+        .w_full()
+        .capture_action(|_: &IndentInline, w, cx| {
+            cx.stop_propagation();
+            w.focus_next(cx);
+        })
+        .capture_action(|_: &OutdentInline, w, cx| {
+            cx.stop_propagation();
+            w.focus_prev(cx);
+        })
+        .child(Textarea::new(field).aria_label(label))
 }
 pub(super) fn search_input(field: &Entity<InputState>, label: &'static str, t: &Theme) -> Input {
     Input::new(field)
@@ -285,6 +299,7 @@ pub(super) fn date_picker(field: &Entity<InputState>, label: &'static str, cx: &
             };
             let t = Theme::global(cx);
             let mut grid = div()
+                .key_context("Calendar")
                 .flex()
                 .flex_col()
                 .gap_1()

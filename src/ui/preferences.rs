@@ -233,6 +233,36 @@ impl Workspace {
                     .child(caption(t).child(hint)),
             );
         }
-        p
+        let mut shortcuts = card(t)
+            .p_4()
+            .gap_2()
+            .child(heading().child("Skróty klawiaturowe"));
+        for (keys, description) in [
+            ("Ctrl + N", "Nowa faktura"),
+            ("Ctrl + S", "Zapisz szkic lub zmiany w formularzu"),
+            ("Ctrl + P", "Drukuj z podglądu wystawionej faktury"),
+            ("Ctrl + F", "Szukaj na liście lub przejdź do faktur"),
+            ("Ctrl + K", "Szukaj funkcji"),
+            ("Ctrl + ,", "Otwórz ustawienia"),
+            ("Esc", "Zamknij okno, wróć lub anuluj edycję"),
+            ("Tab / Shift + Tab", "Następne lub poprzednie pole"),
+            ("Ctrl + C / X / V", "Kopiuj, wytnij lub wklej"),
+            ("Ctrl + Z / Y", "Cofnij lub ponów edycję tekstu"),
+        ] {
+            shortcuts = shortcuts.child(
+                div()
+                    .flex()
+                    .gap_2()
+                    .child(
+                        div()
+                            .w(px(144.))
+                            .flex_none()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(keys),
+                    )
+                    .child(div().flex_1().child(description)),
+            );
+        }
+        p.child(shortcuts)
     }
 }

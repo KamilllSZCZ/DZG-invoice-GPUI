@@ -1,13 +1,6 @@
 use super::*;
+use dualzone_garage_lib::services::view::{Column, DirectoryView};
 use gpui_kit::component::Sizable;
-#[derive(Clone, Copy, PartialEq, Eq, Default)]
-enum Column {
-    #[default]
-    Name,
-    Unit,
-    Price,
-    Tax,
-}
 struct Details {
     id: i64,
     page: usize,
@@ -17,7 +10,7 @@ use dualzone_garage_lib::services::directories::{self, Directory, Entry};
 use gpui_kit::component::input::InputState;
 
 pub(super) struct DirectoryList {
-    query: Entity<InputState>,
+    pub(super) query: Entity<InputState>,
     page: usize,
     kind: &'static str,
     sort: Column,
@@ -32,8 +25,15 @@ impl DirectoryList {
         exercise_input!(self.query, w, cx);
     }
     pub fn new(w: &mut Window, cx: &mut Context<Workspace>) -> Self {
+        Self::with_view(&DirectoryView::default(), w, cx)
+    }
+    fn with_view(prefs: &DirectoryView, w: &mut Window, cx: &mut Context<Workspace>) -> Self {
         use gpui_kit::component::input::InputEvent;
-        let query = cx.new(|cx| InputState::new(w, cx).placeholder("Wyszukaj w kartotece"));
+        let query = cx.new(|cx| {
+            InputState::new(w, cx)
+                .default_value(prefs.query.clone())
+                .placeholder("Wyszukaj w kartotece")
+        });
         cx.subscribe(&query, |v, _, ev, cx| {
             if !v.dialog_open
                 && let Some(dir) = v.form.page.directory()
@@ -46,9 +46,13 @@ impl DirectoryList {
         .detach();
         Self {
             query,
-            kind: "",
-            sort: Column::Name,
-            ascending: true,
+            kind: match prefs.kind.as_str() {
+                "service" => "service",
+                "product" => "product",
+                _ => "",
+            },
+            sort: prefs.sort,
+            ascending: prefs.ascending,
             details: None,
             rows: vec![],
             page: 0,
@@ -60,13 +64,36 @@ impl Workspace {
         if self.dialog_open {
             return;
         }
+        let current = self.form.page;
+        if current.directory().is_some() && self.list.details.is_none() {
+            self.positions
+                .insert(current, (self.list.page, self.page_scroll.offset()));
+        } else if matches!(current, Page::History | Page::Drafts) {
+            self.positions
+                .insert(current, (self.history.page, self.page_scroll.offset()));
+        } else if current.parent() == current
+            && current != Page::Invoice
+            && current.directory().is_none()
+        {
+            self.positions
+                .insert(current, (0, self.page_scroll.offset()));
+        }
         w.blur(cx);
         self.page_scroll = ScrollHandle::new();
         self.invalidate_query();
         self.notice.clear();
         self.error = false;
-        if self.form.page.parent() != page.parent() {
-            self.list = DirectoryList::new(w, cx);
+        if page.directory().is_none() {
+            if let Some((_, offset)) = self.positions.get(&page) {
+                self.page_scroll.set_offset(*offset);
+            }
+        } else {
+            let prefs = if page == Page::Customers {
+                &self.preferences.customers
+            } else {
+                &self.preferences.catalog
+            };
+            self.list = DirectoryList::with_view(prefs, w, cx);
         }
         self.form = Form::new(page, &self.saved, w, cx);
         self.change_document_page(page, w, cx);
@@ -85,19 +112,34 @@ impl Workspace {
             self.load_backups(cx);
         }
         if let Some(dir) = page.directory() {
-            self.search(dir, cx)
+            let position = self.positions.get(&page).copied().unwrap_or_default();
+            self.load_directory(dir, position, cx)
         }
     }
     fn search(&mut self, dir: Directory, cx: &mut Context<Self>) {
+        self.load_directory(dir, Default::default(), cx)
+    }
+    fn load_directory(
+        &mut self,
+        dir: Directory,
+        position: (usize, Point<Pixels>),
+        cx: &mut Context<Self>,
+    ) {
         self.list.rows.clear();
         self.list.details = None;
         self.list.page = 0;
         self.page_scroll.set_offset(Point::default());
         let query = self.list.query.read(cx).value().to_string();
+        let (kind, sort, ascending) = (self.list.kind, self.list.sort, self.list.ascending);
+        let prefs = DirectoryView {
+            query: query.clone(),
+            kind: kind.into(),
+            sort,
+            ascending,
+        };
         self.query(
             cx,
             {
-                let (kind, sort, ascending) = (self.list.kind, self.list.sort, self.list.ascending);
                 move |db| {
                     let mut rows = directories::list(db, dir, &query)?;
                     if !kind.is_empty() {
@@ -119,7 +161,16 @@ impl Workspace {
                     Ok(rows)
                 }
             },
-            |v, rows| v.list.rows = rows,
+            move |v, rows| {
+                if dir == Directory::Customers {
+                    v.preferences.customers = prefs;
+                } else {
+                    v.preferences.catalog = prefs;
+                }
+                v.list.page = position.0.min(rows.len().saturating_sub(1) / PAGE_SIZE);
+                v.list.rows = rows;
+                v.page_scroll.set_offset(position.1);
+            },
         );
     }
     pub(super) fn similar_customer(&self, cx: &App) -> Option<&str> {
@@ -135,6 +186,10 @@ impl Workspace {
         })
     }
     fn customer_details(&mut self, id: i64, page: usize, cx: &mut Context<Self>) {
+        if self.list.details.is_none() {
+            self.positions
+                .insert(self.form.page, (self.list.page, self.page_scroll.offset()));
+        }
         self.page_scroll.set_offset(Point::default());
         self.query(
             cx,
@@ -158,6 +213,16 @@ impl Workspace {
             },
         );
     }
+    pub(super) fn close_details(&mut self) -> bool {
+        if self.list.details.take().is_none() {
+            return false;
+        }
+        self.invalidate_query();
+        if let Some((_, offset)) = self.positions.get(&self.form.page) {
+            self.page_scroll.set_offset(*offset);
+        }
+        true
+    }
     fn details_panel(
         &self,
         panel: Stateful<Div>,
@@ -178,7 +243,7 @@ impl Workspace {
                 .child(
                     button("all-customers", "Wróć do listy", false).on_click(cx.listener(
                         |v, _, _, cx| {
-                            v.list.details = None;
+                            v.close_details();
                             cx.notify();
                         },
                     )),

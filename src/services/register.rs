@@ -1,9 +1,10 @@
 //! Read-only projections. Never load a logo or a full snapshot for a list.
 use super::{backup, calculation::Amounts, invoices::date};
 use crate::{db::DatabaseState, errors::AppError, models::invoice::Summary};
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-#[derive(Default, Clone, Copy, PartialEq, Eq)]
+#[derive(Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Sort {
     #[default]
     Date,
@@ -13,14 +14,17 @@ pub enum Sort {
     Currency,
     Recent,
 }
-#[derive(Default, Clone)]
+#[derive(Default, Clone, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Filter {
     pub query: String,
     pub from: String,
     pub to: String,
     pub buyer: String,
     pub currency: String,
+    #[serde(skip)]
     pub customer_id: Option<i64>,
+    #[serde(skip)]
     pub issued: Option<bool>,
     pub sort: Sort,
     pub ascending: bool,
@@ -96,7 +100,18 @@ pub fn search(
     let query = f.query.trim().to_lowercase();
     let buyer = f.buyer.trim().to_lowercase();
     db.with_connection(|c| {
-        let (where_sql, mut params) = filters(f);
+        let (mut where_sql, mut params) = filters(f);
+        // Numeric fragments need no Unicode case folding. Keep draft labels
+        // ("Szkic #…") on the existing path so the id is still searchable.
+        let number_fragment = f.issued == Some(true)
+            && !query.is_empty()
+            && query
+                .bytes()
+                .all(|c| c.is_ascii_digit() || matches!(c, b'/' | b'-' | b'.'));
+        if number_fragment {
+            where_sql.push_str(" AND (instr(number,?) > 0 OR instr(customer,?) > 0)");
+            params.extend([query.clone().into(), query.clone().into()]);
+        }
         let mut sql = format!(
             "SELECT id,number,customer,issue_date,gross_grosz,currency
                  FROM invoices {where_sql} ORDER BY {sort} {dir},id {dir}"
@@ -128,20 +143,22 @@ pub fn search(
         let mut rows = stmt.query(rusqlite::params_from_iter(params.iter()))?;
         let mut result = Results::default();
         while let Some(row) = rows.next()? {
-            // SQLite NOCASE alone does not fold Polish characters.
-            let name = row.get::<_, String>(2)?.to_lowercase();
-            if !name.contains(&buyer) {
-                continue;
-            }
-            if !name.contains(&query) {
-                let id: i64 = row.get(0)?;
-                if !row
-                    .get::<_, Option<String>>(1)?
-                    .unwrap_or_else(|| format!("Szkic #{id}"))
-                    .to_lowercase()
-                    .contains(&query)
-                {
+            if !number_fragment || !buyer.is_empty() {
+                // SQLite NOCASE alone does not fold Polish characters.
+                let name = row.get::<_, String>(2)?.to_lowercase();
+                if !name.contains(&buyer) {
                     continue;
+                }
+                if !number_fragment && !name.contains(&query) {
+                    let id: i64 = row.get(0)?;
+                    if !row
+                        .get::<_, Option<String>>(1)?
+                        .unwrap_or_else(|| format!("Szkic #{id}"))
+                        .to_lowercase()
+                        .contains(&query)
+                    {
+                        continue;
+                    }
                 }
             }
             if result.count >= start && result.rows.len() < size {
@@ -223,6 +240,31 @@ pub fn overview(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn numeric_search_still_matches_buyers_and_respects_scope_and_pagination() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = DatabaseState::open(dir.path().into()).unwrap();
+        db.with_connection(|c|{
+            c.execute_batch("INSERT INTO invoices(customer,issue_date,currency,snapshot,number,net_grosz,vat_grosz,gross_grosz)
+                VALUES ('Łódź 12','2026-03-01','PLN','{}','1/2026',1,0,1),
+                       ('Poznań','2026-03-01','PLN','{}','12/2026',2,0,2),
+                       ('Łódź','2026-03-01','PLN','{}',NULL,NULL,NULL,NULL)")?;
+            Ok(())
+        }).unwrap();
+        let mut filter = Filter {
+            issued: Some(true),
+            query: "12".into(),
+            ..Default::default()
+        };
+        let found = search(&db, &filter, 1, 1).unwrap();
+        assert_eq!((found.count, found.rows[0].id), (2, 1));
+        filter.buyer = "łÓDŹ".into();
+        assert_eq!(search(&db, &filter, 0, 10).unwrap().count, 1);
+        filter.issued = Some(false);
+        filter.query = "3".into();
+        assert_eq!(search(&db, &filter, 0, 10).unwrap().rows[0].id, 3);
+    }
 
     #[test]
     fn date_customer_and_recent_queries_use_indexes_on_large_register() {

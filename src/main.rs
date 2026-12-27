@@ -57,6 +57,7 @@ fn run_profile(root: PathBuf) -> Result<(), dualzone_garage_lib::errors::AppErro
     let recovered = dualzone_garage_lib::services::recovery::recover(&db)?;
     let settings = settings::get_settings(&db)?;
     let assets = ui::Assets::load(&db);
+    let view = dualzone_garage_lib::services::view::load(&db);
     gpui_kit::application()
         .with_assets(gpui_kit::assets::AllAssets)
         .run(move |cx| {
@@ -96,7 +97,7 @@ fn run_profile(root: PathBuf) -> Result<(), dualzone_garage_lib::errors::AppErro
             );
             gpui_kit::open_window(
                 WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(bounds)),
+                    window_bounds: Some(ui::window_bounds(view.window, bounds, cx)),
                     window_min_size: Some(size(px(680.), px(440.))),
                     titlebar: Some(TitlebarOptions {
                         title: Some("Dual Zone Garage".into()),
@@ -106,8 +107,9 @@ fn run_profile(root: PathBuf) -> Result<(), dualzone_garage_lib::errors::AppErro
                 },
                 cx,
                 move |window, cx| {
-                    let view = cx
-                        .new(|cx| ui::Workspace::new(db, settings, assets, recovered, window, cx));
+                    let view = cx.new(|cx| {
+                        ui::Workspace::new(db, settings, assets, recovered, view, window, cx)
+                    });
                     #[cfg(test)]
                     ui::smoke_test(view.clone(), window, cx);
                     view

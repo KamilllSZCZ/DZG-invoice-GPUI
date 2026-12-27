@@ -1,6 +1,6 @@
 # Dual Zone Garage — plan projektu
 
-**Wydanie testowe 0.8.0** · Windows x64 · Rust 2024 · GPUI Kit 1.0.0 · GPUI 0.3.0 · SQLite, schemat 6
+**Wydanie testowe 0.9.0** · Windows x64 · Rust 2024 · GPUI Kit 1.0.0 · GPUI 0.3.0 · SQLite, schemat 6
 
 [Instrukcja użytkownika i kompilacji](README.md) · [Architektura](architecture.md) · [Zasady pracy nad kodem](AGENTS.md) · [Testy i wyniki](#testy-i-wyniki) · [Dalsze prace](#dalsze-prace)
 
@@ -14,7 +14,7 @@ Podstawowy zakres MVP jest zaimplementowany. Wydanie pozostaje testowe. Przed u�
 
 [Menu i definicje formularzy](src/form.rs) obejmują 10 pozycji, w tym ustawienia otwierane na danych firmy. Cztery pozostałe zakładki ustawień i dwa edytory kartotek dają łącznie 16 widoków.
 
-| Pozycja menu | Zakres w wersji 0.8.0 |
+| Pozycja menu | Zakres w wersji 0.9.0 |
 | --- | --- |
 | **Pulpit** | Firma i data, szybkie tworzenie faktury, miesiąc, rok lub cały okres, liczba faktur, kwoty netto, VAT i brutto według waluty. Liczba szkiców, ostatnie dokumenty i czas eksportu są niezależne od okresu. |
 | **Nowa faktura** | Dane stron, podpowiedzi i zapis nabywcy, kalendarz, skróty płatności i katalog. Pozycje można opisać, skopiować, przestawić i objąć rabatem. Formularz pokazuje błędy przy polach, sumy według stawek VAT i stan autozapisu. Uwagi trafiają do podglądu bez numeru oraz na wystawioną fakturę. |
@@ -26,6 +26,14 @@ Podstawowy zakres MVP jest zaimplementowany. Wydanie pozostaje testowe. Przed u�
 | **Ustawienia** | Dane firmy i logo, domyślne wartości, podgląd trzech dostępnych numerów i potwierdzanie zmian serii, szablony Classic, Modern i Dual Zone Garage oraz personalizacja. W czterech zakładkach poza danymi firmy można przywrócić wartości domyślne i zapisać zmiany. |
 | **Pomoc** | Instrukcje ze skrótami do właściwych ekranów. |
 | **O aplikacji** | Wersja, platforma i informacje o pracy lokalnej. |
+
+### Ergonomia w 0.9.0
+
+- [Skróty](src/ui/shortcuts.rs) obsługują nową fakturę, zapis szkicu lub zmian, wydruk wystawionego dokumentu z podglądu, wyszukiwanie i ustawienia. Wyszukiwarka funkcji obejmuje menu, zakładki ustawień i dodawanie wpisów w kartotekach. [Lista skrótów](README.md#skróty-klawiaturowe) jest też dostępna w Pomocy.
+- Enter w polu wyszukiwania funkcji lub wyboru z kartoteki otwiera pierwszy wynik. Tab i Shift + Tab zmieniają fokus także w polach wielowierszowych. Esc uwzględnia otwarty dialog, podgląd i ochronę niezapisanych zmian. Edycję tekstu, schowek, cofanie i ponawianie obsługują kontrolki GPUI Kit.
+- [Stan widoku](src/ui/view.rs) przechowuje rozmiar i położenie okna, maksymalizację i zwinięcie menu. Jeżeli zabraknie przypisanego monitora, aplikacja korzysta z widocznego obszaru ekranu. Strona listy i przewinięcie są odtwarzane w tej samej sesji.
+- [Zapis ustawień](src/services/view.rs) zachowuje ostatnie zastosowane filtry i sortowanie osobno dla faktur, szkiców, kontrahentów i katalogu. Zapis następuje w tle przy zamykaniu okna. Tekst filtrów może zawierać dane klienta. Plik pozostaje poza ZIP, a po odtworzeniu kopii program resetuje filtry.
+- Rejestr sprawdza numeryczne fragmenty numeru lub nazwy nabywcy w SQLite. Wyszukiwanie tekstowe zachowuje polskie znaki i rozróżnienie między fakturą a szkicem. Przy zapisie, wystawianiu, eksporcie oraz druku z podglądu widać nazwę wykonywanej operacji.
 
 ## Architektura aplikacji
 
@@ -99,6 +107,7 @@ Instalacja MSI i samodzielny EXE używają tego samego profilu. Blokada pozwala 
 ├── errors.log          Opcjonalny dziennik lokalny
 ├── last-export.utc     Opcjonalny czas eksportu ZIP od 0.5.0
 ├── instance.lock       Blokada profilu
+├── view.json           Układ okna, stan menu, filtry i sortowanie
 ├── backups.json        Harmonogram i historia na tym komputerze
 ├── backups\            Domyślny katalog automatycznych ZIP
 ├── work\               Katalogi robocze wydruku i kopii
@@ -128,7 +137,7 @@ Nowe zapisy otrzymują rosnącą wartość `revision` w tej samej operacji co za
 - Program sprawdza termin kopii po uruchomieniu, a następnie co minutę podczas pracy. Dostępne są odstępy 1, 24 lub 168 godzin i wyłączenie harmonogramu. Domyślnie kopia powstaje co dobę. Brak wybranego dysku powoduje komunikat i ponowienie próby.
 - Program przechowuje 3, 7, 14 albo 30 poprawnych automatycznych kopii w aktywnym katalogu. Domyślny limit to 7. Usuwanie starszych plików wymaga opublikowania kolejnego ZIP, wpisu w historii, zgodnej ścieżki oraz odcisku archiwum. Kopie ręczne i bezpieczeństwa pozostają poza limitem.
 - Historia zawiera do 200 wpisów. Podczas jej wczytywania program szuka najnowszego dostępnego pliku zgodnego z zapisanym odciskiem. Przycisk **Sprawdź** weryfikuje pełną zawartość ZIP. Podgląd przed odtworzeniem pokazuje rozmiar, wersję, liczbę plików, dokumentów i wpisów kartotek. Sprawdzenie bazy obejmuje SQLite, relacje, schemat, wyzwalacze, indeksy, ustawienia, logo i spójność dokumentów.
-- Przed migracją profilu ze schematu 1–5 powstaje ZIP w `recovery\`. Program wykonuje próbę migracji w rozpakowanej kopii. Dopiero po weryfikacji rozpoczyna zmianę aktywnej bazy. Przejście z 0.7.0 na 0.8.0 nie zmienia schematu 6.
+- Przed migracją profilu ze schematu 1–5 powstaje ZIP w `recovery\`. Program wykonuje próbę migracji w rozpakowanej kopii. Dopiero po weryfikacji rozpoczyna zmianę aktywnej bazy. Wersje od 0.6.0 do 0.9.0 używają schematu 6.
 - ZIP w formacie 1 przenosi bazę i zasoby firmy. Ustawienia harmonogramu i historię program zapisuje poza archiwum. [Instrukcja przenoszenia i odzyskiwania](README.md#przenoszenie-danych-i-odzyskiwanie) obejmuje również przypadek, w którym uszkodzenie uniemożliwia uruchomienie programu.
 - Eksport ZIP i PDF nie zastępuje już istniejącego pliku. ZIP otrzymuje wolną nazwę z kolejnym sufiksem, a PDF wymaga wyboru wolnej nazwy. Przy uruchomieniu po awarii program sprząta oznaczone katalogi robocze dopiero po uzyskaniu blokady profilu.
 
@@ -136,13 +145,54 @@ Nowe zapisy otrzymują rosnącą wartość `revision` w tej samej operacji co za
 
 - [README](README.md) zawiera wymagania środowiska, polecenia Cargo i scenariusz testu interaktywnego. Po pobraniu zależności można uruchomić program przez `cargo run --locked --offline`.
 - [Skrypt wydania](installer/build.ps1) uruchamiany w PowerShell 7 kompiluje program w trybie `release`, pobiera WiX 3.14.1 i weryfikuje sumę SHA-256. [Definicja MSI](installer/garage.wxs) używa [ikony aplikacji](installer/garage.ico) i instaluje program dla bieżącego użytkownika.
-- W lokalnym katalogu `dist/` powstają `dualzone-garage.exe` i `DualZoneGarage-0.8.0-x64.msi`. Pakiet testowy nie jest podpisany cyfrowo. Ostrzeżenie WiX `ICE91` dotyczy instalacji w profilu użytkownika.
+- W lokalnym katalogu `dist/` powstają `dualzone-garage.exe` i `DualZoneGarage-0.9.0-x64.msi`. Pakiet testowy nie jest podpisany cyfrowo. Ostrzeżenie WiX `ICE91` dotyczy instalacji w profilu użytkownika.
 - Git pomija `dist/` i `target/`. Katalog `target/` zawiera odtwarzalne pliki robocze. Po `cargo clean` kolejna kompilacja instalatora ponownie pobiera WiX.
 - [Przykładowa faktura PDF](docs/example-invoice.pdf) zawiera dane testowe. [Archiwum Tauri 0.1.0](archive/tauri-0.1.0.zip) zachowuje wcześniejszy kod i dokumentację poza aktywnym procesem budowania.
 
 Zasady wersjonowania i opis zmian zawiera [CHANGELOG.md](CHANGELOG.md). [Windows CI](.github/workflows/ci.yml) sprawdza formatowanie, Clippy, domyślne testy, kompilację oraz zależności w Cargo.lock. Testy z oknem Windows uruchamiamy osobno według [README](README.md).
 
 ## Testy i wyniki
+
+### Weryfikacja 0.9.0 na Windows x64 · 27 grudnia 2026
+
+Wszystkie próby z danymi wykonano na odrębnych profilach testowych. [Instrukcje uruchomienia](README.md#weryfikacja) rozdzielają standardowe testy Cargo, testy pulpitu i pomiary wydajności.
+
+| Obszar | Wynik |
+| --- | --- |
+| Rust i SQLite | Przeszły 104 testy domyślne, w tym 63 testy biblioteki, 10 aplikacji, 8 bezpieczeństwa danych, 4 dokumentów i 19 obiegu faktur. Powiodły się też `cargo fmt --check`, obie kontrole Clippy, `cargo build --locked` i osobne uruchomienie `data_safety`. Trzy domyślnie pomijane testy wykonano osobno. |
+| GPUI | Test `renders_all_pages` objął 16 widoków, trzy motywy, dwa warianty odstępów i sześć rozmiarów okna, w tym 680 × 440. Pozostałe odpowiadały skali 100, 125, 150, 175 i 200% przy Full HD. W osobnej próbie anulowanie natywnego dialogu zachowało tekst, fokus i przewinięcie. Po symulacji awarii odczytano ostatnią edycję. |
+| Klawiatura i dostępność | Przeszły próby wyszukiwania funkcji, Enter i Esc w oknie wyboru, powrotu do filtrów, zmiany ekranu, zapisu szkicu, Tab i Shift + Tab w opisach, cofania, ponawiania oraz kopiowania, wycinania i wklejania tekstu „ŁÓDŹ”. Sprawdzono kontrast palet, etykiety pól i akcji w Windows UI Automation oraz komunikat Ctrl + P poza podglądem. |
+| Wystawienie | W `interactive_invoice` sprawdzono szkic z pięcioma stronami, ostatnią stronę, oba tryby dopasowania, powrót przez Esc i zachowanie formularza po odmowie. Po wystawieniu odczytano z bazy fakturę 1/2028 z dwiema pozycjami na 131,97 PLN brutto. |
+| Zamykanie | Pierwsza próba ujawniła panikę AccessKit przy zamykaniu z aktywnym polem mimo kodu wyjścia 0. Przy zamykaniu aplikacja nie przywraca już fokusu do tego pola. Gdy działa technologia asystująca, okno pozostaje dostępne przez 650 ms na obsługę zdarzeń Windows. Po poprawce test przeszedł, w tym kontrola strumienia błędów i zapisu ustawień okna. |
+| Ponowne uruchomienie | EXE odtworzył okno 1050 × 768 w punkcie (95, 58), zwinięte menu i filtr „Łódź 2028”. Po wybraniu „Wyczyść” zapisano pusty filtr i domyślne sortowanie faktur według daty. Test jednostkowy sprawdził również brak monitora i ujemne współrzędne. |
+| Zależności i pakiet | Audyt 841 zależności nie zgłosił znanych podatności. Ostrzeżenia o braku utrzymania dotyczą `paste`, `rustybuzz`, `ttf-parser`, `zbus_names`, `zvariant` i `zvariant_derive`. Zweryfikowano wersję 0.9.0 w MSI i zgodność SHA-256 trzech kopii EXE z kompilacji, `dist/` i MSI. WiX zgłosił ICE91 dla instalacji na koncie użytkownika. |
+
+### Pomiary 0.9.0
+
+Komputer referencyjny pracował pod kontrolą Windows 11 Pro x64, kompilacja 26300. Procesor AMD Ryzen 5 9600X ma 12 wątków logicznych. System udostępniał ok. 31 GiB RAM. Próby GPUI i rejestru wykonano w profilu testowym Cargo bez optymalizacji, a start i bezczynność zmierzono na pliku EXE z `dist/`.
+
+| Parametr | Cel | Obserwacja |
+| --- | ---: | --- |
+| Start | < 2 s | Od uruchomienia procesu do wykrycia okna głównego upłynęło 1,83 s na nowym profilu. Dwa kolejne starty zajęły 549 i 214 ms. |
+| Zmiana podstawowego widoku | < 100 ms | 7200 zmian między sześcioma ekranami z oczekiwaniem na dane i układ. Mediana 8,71 ms, 95. percentyl 12,07 ms, maksimum 21,72 ms. |
+| Wyszukiwanie w 10 tys. dokumentów | < 200 ms | Najwolniejsza z 15 prób wyszukiwania zajęła 23,88 ms. |
+| Jednostronicowy PDF | < 1 s | Utworzenie układu i bufora PDF zajęło maksymalnie 65,77 ms w pięciu próbach. |
+| Bezczynność | < 1% CPU | Po trzech sekundach od startu zmierzono 15 s bezczynności na pulpicie. Średnia wyniosła 0,104% całego CPU, czyli 1,245% jednego wątku logicznego. |
+| Przewijanie | 60 kl./s | 144 kl./s dla 300 kolejnych wywołań GPUI przy przewijaniu Pomocy w oknie 1200 × 820. Jest to tempo klatek aplikacji, bez zewnętrznego pomiaru obrazu monitora. |
+| Pamięć | Stabilna praca | W trakcie nawigacji pamięć prywatna procesu wyniosła 82,7 MiB po 10 s i 82,8 MiB po 66 s. Kolejna próba z podglądem A4 zwiększyła zajętość do ok. 167 MiB. Pomiar nie rozstrzyga zachowania po wielu godzinach. |
+
+[Pomiar rejestru](tests/invoice_flow/performance.rs) wykorzystuje wystawiony dokument testowy i jego syntetyczne kopie z unikalnymi numerami oraz nazwami nabywców. W tabeli podano mediany z pięciu odczytów w milisekundach, bez przygotowania bazy i renderowania okna. Każde wyszukiwanie weryfikuje liczbę trafień i rozmiar pierwszej strony.
+
+| Liczba dokumentów | Lista | Fragment numeru | Nabywca | Brak trafień | Pulpit, cały okres |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 10 000 | 0,59 | 9,24 | 15,36 | 23,31 | 18,50 |
+| 50 000 | 1,81 | 46,73 | 73,56 | 85,05 | 76,05 |
+| 100 000 | 5,37 | 97,59 | 137,23 | 171,27 | 150,83 |
+
+Przy 100 tys. rekordów pojedyncze wyszukiwanie bez trafień trwało do 176,05 ms w próbie bez równoległej kompilacji. Przy równoczesnej budowie wydania i weryfikacji pulpitu odnotowano także 277,24 ms. Odczyty działają w tle. Zmiana ekranu odrzuca spóźniony wynik.
+
+<details>
+<summary><strong>Poprzednie kontrole do wydania 0.8.0 włącznie</strong></summary>
 
 Wyniki kontroli wydania 0.8.0 na Windows x64 z 27 grudnia 2026 r. Testy bazy i interfejsu korzystały z profili tymczasowych. Wcześniejsze pomiary i próby instalacji mają osobne oznaczenia wersji.
 
@@ -170,12 +220,15 @@ Wyniki kontroli wydania 0.8.0 na Windows x64 z 27 grudnia 2026 r. Testy bazy i i
 
 W wersji 0.6.0 podczas automatycznej próby z natywnym dialogiem Windows biblioteka `accesskit_windows` próbowała odczytać położenie pola po zamknięciu okna. Test czeka teraz 650 ms po przywróceniu fokusu przed symulacją zamknięcia. Dwie kolejne próby z natywnym dialogiem przeszły. Zmiana dotyczy wyłącznie testu. W widocznym potwierdzeniu Windows zachowuje znak `&` w nazwie, choć odczyt przez UI Automation może ten znak pominąć.
 
+</details>
+
 ## Dalsze prace
 
-Kolejny etap 0.9.0 obejmuje optymalizację, ergonomię i obsługę klawiatury. Przy planowaniu zmian obowiązuje [opis architektury](architecture.md).
+Kolejny etap 0.10.0 obejmuje instalację i dystrybucję aplikacji w Windows. Przy planowaniu zmian obowiązuje [opis architektury](architecture.md).
 
 - [ ] Sprawdzić na monitorach z różnym DPI przełączanie okna między ekranami oraz ostrość tekstu i ikon.
-- [ ] Sprawdzić instalację, aktualizację i odinstalowanie 0.8.0 na osobnym koncie testowym Windows.
+- [ ] Sprawdzić nawigację z czytnikiem ekranu, Ctrl + P z otwartego podglądu oraz zużycie pamięci przy wielogodzinnej pracy z dokumentami.
+- [ ] Sprawdzić instalację, aktualizację i odinstalowanie 0.9.0 na osobnym koncie testowym Windows.
 - [ ] Sprawdzić wydruk na fizycznej drukarce w aktualnym wydaniu. Porównać polskie znaki, marginesy i podział stron z podglądem oraz PDF.
 - [ ] Przed użyciem produkcyjnym zweryfikować z księgowym zakres danych, szablon, numerację oraz [obliczenia i zaokrąglenia](docs/verification-0.6.0.md).
 

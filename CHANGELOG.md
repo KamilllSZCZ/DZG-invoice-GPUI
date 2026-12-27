@@ -1,5 +1,14 @@
 # Dual Zone Garage — historia zmian
 
+## 0.9.0 — klawiatura, widok i wydajność — 27 grudnia 2026
+
+Wydanie testowe dla Windows x64. Schemat SQLite 6 i format ZIP 1 pozostają bez zmian.
+
+- Dodano [skróty klawiaturowe](README.md#skróty-klawiaturowe) i wyszukiwanie funkcji przez **Ctrl + K**. **Ctrl + S** zapisuje szkic lub formularz, a **Ctrl + P** otwiera okno drukowania z podglądu wystawionej faktury.
+- Po powrocie na listę aplikacja przywraca stronę i przewinięcie. Lokalny plik `view.json` zachowuje układ okna, stan menu, filtry i sortowanie po zamknięciu programu.
+- Uzupełniono nazwy kontrolek dostępne dla czytników ekranu, nawigację po polach wielowierszowych i komunikaty podczas zapisu, wystawiania i drukowania.
+- Wyszukiwanie fragmentów numeru faktury korzysta z SQLite. Dodano [pomiary rejestru i PDF](tests/invoice_flow/performance.rs) oraz [test przewijania i zmian widoku](src/ui/performance.rs).
+
 ## 0.8.0 — lokalne kopie i odzyskiwanie danych — 27 grudnia 2026
 
 Wydanie testowe dla Windows x64. Zachowano schemat SQLite 6 i format ZIP 1. Przed aktualizacją zamknij aplikację i [zabezpiecz cały profil](README.md#dane-i-kopie-zapasowe).
