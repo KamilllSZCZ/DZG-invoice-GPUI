@@ -8,6 +8,7 @@ Wydanie testowe dla Windows x64. Schemat SQLite 6 i format ZIP 1 pozostają bez 
 - Po powrocie na listę aplikacja przywraca stronę i przewinięcie. Lokalny plik `view.json` zachowuje układ okna, stan menu, filtry i sortowanie po zamknięciu programu.
 - Uzupełniono nazwy kontrolek dostępne dla czytników ekranu, nawigację po polach wielowierszowych i komunikaty podczas zapisu, wystawiania i drukowania.
 - Wyszukiwanie fragmentów numeru faktury korzysta z SQLite. Dodano [pomiary rejestru i PDF](tests/invoice_flow/performance.rs) oraz [test przewijania i zmian widoku](src/ui/performance.rs).
+- Zaktualizowano pośrednią zależność `zbus` z 6.3.0 do 6.9.0. Pozostałe zgłoszenie dla gałęzi 5.x i wynik kontroli zależności Windows opisano w [planie projektu](PROJECT_PLAN.md#testy-i-wyniki).
 
 ## 0.8.0 — lokalne kopie i odzyskiwanie danych — 27 grudnia 2026
 

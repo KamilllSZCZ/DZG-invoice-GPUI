@@ -165,7 +165,9 @@ Wszystkie próby z danymi wykonano na odrębnych profilach testowych. [Instrukcj
 | Wystawienie | W `interactive_invoice` sprawdzono szkic z pięcioma stronami, ostatnią stronę, oba tryby dopasowania, powrót przez Esc i zachowanie formularza po odmowie. Po wystawieniu odczytano z bazy fakturę 1/2028 z dwiema pozycjami na 131,97 PLN brutto. |
 | Zamykanie | Pierwsza próba ujawniła panikę AccessKit przy zamykaniu z aktywnym polem mimo kodu wyjścia 0. Przy zamykaniu aplikacja nie przywraca już fokusu do tego pola. Gdy działa technologia asystująca, okno pozostaje dostępne przez 650 ms na obsługę zdarzeń Windows. Po poprawce test przeszedł, w tym kontrola strumienia błędów i zapisu ustawień okna. |
 | Ponowne uruchomienie | EXE odtworzył okno 1050 × 768 w punkcie (95, 58), zwinięte menu i filtr „Łódź 2028”. Po wybraniu „Wyczyść” zapisano pusty filtr i domyślne sortowanie faktur według daty. Test jednostkowy sprawdził również brak monitora i ujemne współrzędne. |
-| Zależności i pakiet | Audyt 841 zależności nie zgłosił znanych podatności. Ostrzeżenia o braku utrzymania dotyczą `paste`, `rustybuzz`, `ttf-parser`, `zbus_names`, `zvariant` i `zvariant_derive`. Zweryfikowano wersję 0.9.0 w MSI i zgodność SHA-256 trzech kopii EXE z kompilacji, `dist/` i MSI. WiX zgłosił ICE91 dla instalacji na koncie użytkownika. |
+| Pakiet Windows | Zweryfikowano wersję 0.9.0 w MSI i zgodność SHA-256 trzech kopii EXE z kompilacji, `dist/` i MSI. WiX zgłosił ICE91 dla instalacji na koncie użytkownika. Ponowna kompilacja po aktualizacji `Cargo.lock` dała identyczny EXE. |
+| Audyt RustSec | **Pełny audyt pozostaje niezaliczony.** Po aktualizacji bazy RustSec wykryto [RUSTSEC-2026-0724](https://github.com/RustSec/advisory-db/blob/main/crates/zbus/RUSTSEC-2026-0724.md) w dwóch wersjach `zbus`. Zaktualizowano gałąź 6.3.0 do 6.9.0. Z 844 pakietów w pliku blokady zgłoszenie dotyczy nadal `zbus 5.19.0`. Zależności GPUI dla Linux i FreeBSD wymagają wersji 5.x. Próbna aktualizacja GPUI Kit do 1.1.0 również pozostawia tę zależność. |
+| Zakres ostrzeżeń | `cargo metadata --locked --all-features --filter-platform x86_64-pc-windows-msvc --format-version 1` i `cargo tree` potwierdziły brak obu wersji `zbus` w kompilacji Windows. Z sześciu ostrzeżeń o braku utrzymania trzy dotyczą zależności Windows (`paste`, `rustybuzz`, `ttf-parser`). Pozostałe dotyczą `zbus_names`, `zvariant` i `zvariant_derive` poza tym celem. |
 
 ### Pomiary 0.9.0
 
@@ -226,6 +228,7 @@ W wersji 0.6.0 podczas automatycznej próby z natywnym dialogiem Windows bibliot
 
 Kolejny etap 0.10.0 obejmuje instalację i dystrybucję aplikacji w Windows. Przy planowaniu zmian obowiązuje [opis architektury](architecture.md).
 
+- [ ] Ponowić audyt po udostępnieniu zgodnej poprawki dla `zbus 5` albo aktualizacji zależności GPUI. Sprawdzić ścieżki przez `cargo tree --locked --target all -i zbus@5.19.0` i ponownie uruchomić `cargo audit --file Cargo.lock`.
 - [ ] Sprawdzić na monitorach z różnym DPI przełączanie okna między ekranami oraz ostrość tekstu i ikon.
 - [ ] Sprawdzić nawigację z czytnikiem ekranu, Ctrl + P z otwartego podglądu oraz zużycie pamięci przy wielogodzinnej pracy z dokumentami.
 - [ ] Sprawdzić instalację, aktualizację i odinstalowanie 0.9.0 na osobnym koncie testowym Windows.
