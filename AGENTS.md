@@ -2,7 +2,7 @@
 
 ## Zakres zadania
 
-1. Przed zadaniem przeczytaj ten plik oraz odpowiedni fragment [planu projektu](PROJECT_PLAN.md). Nie analizuj ponownie całego repozytorium bez konkretnej potrzeby.
+1. Przed każdym etapem przeczytaj ten plik, [opis architektury](architecture.md) i odpowiedni fragment [planu projektu](PROJECT_PLAN.md). Stosuj opisane granice warstw, przepływy danych i reguły bezpieczeństwa także w kolejnych etapach. Nie analizuj ponownie całego repozytorium bez konkretnej potrzeby.
 2. Realizuj wyłącznie zakres bieżącego zadania. Nie dodawaj „przy okazji” funkcji ani refaktoryzacji.
 3. Najpierw wskaż krótko pliki, które zamierzasz zmienić. Następnie wykonaj zadanie.
 4. Nie przepisuj działających modułów bez wyraźnej potrzeby. Nie zmieniaj architektury samodzielnie.
@@ -47,9 +47,10 @@ Dobierz kontrole do zakresu zadania. Polecenia uruchamiaj z katalogu projektu.
 | Kod Rust | Uruchom testy zmienionego modułu, `cargo fmt --check`, `cargo test --locked` i `cargo build --locked`. |
 | Widoki, pola i dialogi GPUI | Dodatkowo na pulpicie Windows uruchom `cargo test --locked --bin dualzone-garage renders_all_pages -- --ignored --nocapture`. Sprawdź zachowanie aktywnego pola, przewijania i niezapisanych danych po anulowaniu dialogu. |
 | Przebieg wystawiania faktury | Sprawdź [testy integracyjne](tests/invoice_flow.rs) i przeprowadź test `interactive_invoice` według [README](README.md). Oba testy wymagające pulpitu są domyślnie pomijane przez Cargo. |
+| Kopie, SQLite i odzyskiwanie | Uruchom `cargo test --locked --test data_safety` oraz testy modułów bazy i kopii. Sprawdź zachowanie oryginału przy błędzie i odczyt na nowym profilu. Zachowaj kopię przed migracją, lokalne ustawienia harmonogramu oraz ochronę ręcznych ZIP przed retencją. |
 | Instalator | Uruchom `./installer/build.ps1` w PowerShell 7. Sprawdź EXE i MSI w `dist/`, instalację, aktualizację i odinstalowanie na testowym koncie Windows. |
 
-Przy zmianach funkcji, wersji lub procedur zaktualizuj odpowiednie fragmenty [README](README.md) i [planu projektu](PROJECT_PLAN.md). Na końcu podaj wykonane prace, zmienione pliki, faktycznie uruchomione kontrole, ich wyniki oraz pozostałe zadania. Wymień błędy, ostrzeżenia i pominięte istotne testy. Nie przedstawiaj wcześniejszych wyników jako bieżących.
+Po zmianie odpowiedzialności modułów, integracji, przechowywania danych lub procesu budowania uaktualnij [architecture.md](architecture.md) w tym samym etapie. Przy zmianach funkcji, wersji lub procedur zaktualizuj odpowiednie fragmenty [README](README.md) i [planu projektu](PROJECT_PLAN.md). Na końcu podaj wykonane prace, zmienione pliki, faktycznie uruchomione kontrole, ich wyniki oraz pozostałe zadania. Wymień błędy, ostrzeżenia i pominięte istotne testy. Nie przedstawiaj wcześniejszych wyników jako bieżących.
 
 ## Ograniczenie zakresu
 

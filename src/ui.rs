@@ -13,6 +13,7 @@ use gpui_kit::{
     },
 };
 mod autosave;
+mod backups;
 mod directory;
 mod editor;
 mod history;
@@ -60,6 +61,7 @@ pub struct Workspace {
     buyers: Vec<(i64, Entry)>,
     series_preview: String,
     last_export: Option<String>,
+    backups: backups::BackupView,
     list: directory::DirectoryList,
     db: Arc<DatabaseState>,
     dialog_open: bool,
@@ -110,6 +112,7 @@ impl Workspace {
             buyers: Vec::new(),
             series_preview: String::new(),
             last_export: None,
+            backups: Default::default(),
             list: directory::DirectoryList::new(w, cx),
             db: Arc::new(db),
             dialog_open: false,
@@ -136,6 +139,7 @@ impl Workspace {
                 format!("Odzyskano niezapisane zmiany jako szkic #{id}. Otwórz Wersje robocze.");
         }
         result.load_dashboard(cx);
+        result.start_backup_timer(cx);
         result
     }
     fn request_close(&mut self, w: &mut Window, cx: &mut Context<Self>) -> bool {
@@ -434,6 +438,9 @@ impl Workspace {
                 },
                 |v, (message, saved, assets, stamp), w, cx| {
                     v.last_export = stamp;
+                    if v.form.page == Page::Backup {
+                        v.load_backups(cx);
+                    }
                     if let Some(message) = message {
                         v.notice = message;
                         v.error = false;
@@ -669,31 +676,7 @@ impl Render for Workspace {
             panel = panel.child(self.sample(cx));
         }
         if page == Page::Backup {
-            let loc = backup::get_data_location(&self.db);
-            panel = panel.child(card(t).p_4().gap_2()
-                .child(heading().child("Lokalna baza SQLite"))
-                .child(loc.database_path.display().to_string())
-                .child(div().flex().gap_2().child(self.file_button(
-                    "folder",
-                    "Otwórz folder",
-                    FileAction::OpenFolder,
-                    cx,
-                ))))
-                .child(card(t).p_4().gap_2().child(heading().child("Kopia zapasowa")).child(caption(t).child(
-                    "Kopia ZIP obejmuje bazę i pliki firmy. Przechowuj ją w bezpiecznym miejscu.",
-                ))
-                .child(
-                    div()
-                        .flex()
-                        .gap_2()
-                        .child(self.file_button("export", "Utwórz kopię", FileAction::Export, cx))
-                        .child(self.file_button(
-                            "restore",
-                            "Przywróć z kopii",
-                            FileAction::Restore,
-                            cx,
-                        )),
-                ));
+            panel = self.backup_panel(panel, cx);
         }
         let active_editor = self.editor.as_ref().filter(|_| !self.history.previewing());
         let mut feedback = div().flex().flex_col().flex_1().min_w_0().gap_1();
@@ -793,12 +776,13 @@ fn step_when_ready(
         assert!(!v.error, "Step {step}: {}", v.notice);
         w.refresh();
         w.draw(cx).clear(cx);
-        if step == 12 {
-            editor::exercise_focused_dialog(&view, w, cx);
-        } else {
-            history::exercise_documents(&view, w, cx, step);
-            step_when_ready(view, w, step + 1, start);
+        match step {
+            0..=11 => history::exercise_documents(&view, w, cx, step),
+            12..=14 => backups::exercise(&view, w, cx, step),
+            15 => return editor::exercise_focused_dialog(&view, w, cx),
+            _ => unreachable!(),
         }
+        step_when_ready(view, w, step + 1, start);
     });
 }
 

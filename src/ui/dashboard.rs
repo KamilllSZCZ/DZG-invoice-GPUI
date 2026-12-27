@@ -267,7 +267,7 @@ impl Workspace {
                     .child(self.shortcut(Page::Catalog, "Katalog", Glyph::Package, cx))
                     .child(self.shortcut(Page::Backup, "Kopie zapasowe", Glyph::DatabaseBackup, cx))
                     .child(caption(t).child(format!(
-                        "Ostatni eksport  ·  {}",
+                        "Eksport ręczny  ·  {}",
                         data.backup.as_deref().unwrap_or("brak informacji")
                     ))),
             )

@@ -1,5 +1,15 @@
 # Dual Zone Garage — historia zmian
 
+## 0.8.0 — lokalne kopie i odzyskiwanie danych — 27 grudnia 2026
+
+Wydanie testowe dla Windows x64. Zachowano schemat SQLite 6 i format ZIP 1. Przed aktualizacją zamknij aplikację i [zabezpiecz cały profil](README.md#dane-i-kopie-zapasowe).
+
+- Dodano harmonogram działający podczas pracy programu. Domyślnie aplikacja tworzy kopię co 24 godziny i zachowuje siedem ostatnich automatycznych ZIP w katalogu profilu.
+- W widoku kopii można wybrać katalog i limit, sprawdzić historię, ostatnią poprawną kopię oraz integralność bazy. Przed przywróceniem program podaje liczbę dokumentów i wpisów kartotek.
+- Przed migracją starszego profilu powstaje sprawdzona kopia bezpieczeństwa. Błąd kolejnego skryptu wycofuje całą aktualizację schematu.
+- Zapis ZIP i PDF chroni istniejące pliki. Po awarii aplikacja sprząta oznaczone katalogi robocze wydruku i rozpakowywania kopii.
+- Zmieniono zapytania rejestru, aby korzystały z indeksów filtrowania. Dodano [testy awarii i przenoszenia danych](tests/data_safety.rs) oraz [opis architektury](architecture.md).
+
 ## 0.7.0 — szablony A4, podgląd i druk — 26 grudnia 2026
 
 Wydanie testowe dla Windows x64. Przejście z 0.6.0 zachowuje schemat bazy 6. Przed aktualizacją zamknij aplikację i [skopiuj profil](README.md#dane-i-kopie-zapasowe).

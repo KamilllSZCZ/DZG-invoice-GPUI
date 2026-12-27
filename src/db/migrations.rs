@@ -23,15 +23,19 @@ pub(crate) fn run(connection: &mut Connection) -> Result<(), AppError> {
         ));
     }
 
+    if current_version == latest_version {
+        return Ok(());
+    }
+    // A failed step rolls back the entire upgrade, including user_version.
+    let transaction = connection.transaction()?;
     for (version, sql) in MIGRATIONS {
         if *version <= current_version {
             continue;
         }
-        let transaction = connection.transaction()?;
         transaction.execute_batch(sql)?;
         transaction.pragma_update(None, "user_version", version)?;
-        transaction.commit()?;
     }
+    transaction.commit()?;
     Ok(())
 }
 
@@ -87,6 +91,44 @@ mod tests {
         assert_eq!(restored.restored_schema_version, super::LATEST_VERSION);
         assert_eq!(invoices::draft(&db, 1).unwrap(), draft);
         invoices::save(&db, Some(1), &draft).unwrap();
+    }
+
+    #[test]
+    fn failure_after_an_earlier_step_rolls_back_the_whole_upgrade() {
+        let mut c = rusqlite::Connection::open_in_memory().unwrap();
+        c.execute_batch(super::MIGRATIONS[0].1).unwrap();
+        c.execute_batch(
+            "PRAGMA user_version=1;
+            INSERT INTO numbering_series(document_type,prefix,format,counter_period,next_counter)
+            VALUES('invoice','X','{counter}','monthly',42);
+            CREATE TABLE customers (unexpected TEXT);",
+        )
+        .unwrap();
+        assert!(super::run(&mut c).is_err());
+        assert_eq!(
+            c.query_row("PRAGMA user_version", [], |r| r.get::<_, u32>(0))
+                .unwrap(),
+            1
+        );
+        assert!(
+            c.prepare("SELECT reset_policy FROM numbering_series")
+                .is_err()
+        );
+        assert_eq!(
+            c.query_row("SELECT counter_period FROM numbering_series", [], |r| {
+                r.get::<_, String>(0)
+            })
+            .unwrap(),
+            "monthly"
+        );
+        c.execute_batch("DROP TABLE customers;").unwrap();
+        super::run(&mut c).unwrap();
+        assert_eq!(
+            c.query_row("SELECT reset_policy FROM numbering_series", [], |r| r
+                .get::<_, String>(0))
+                .unwrap(),
+            "monthly"
+        );
     }
 
     #[test]

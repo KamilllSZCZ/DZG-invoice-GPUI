@@ -169,7 +169,7 @@ impl Workspace {
         }
         if page == Page::Backup {
             intro = intro.child(format!(
-                "Ostatni eksport   {}",
+                "Ostatni eksport ręczny   {}",
                 self.last_export.as_deref().unwrap_or("brak informacji")
             ));
         }

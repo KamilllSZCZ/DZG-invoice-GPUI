@@ -41,6 +41,7 @@ pub enum FileAction {
     RemoveLogo,
     Export,
     Restore,
+    Integrity,
     OpenFolder,
 }
 impl FileAction {
@@ -82,14 +83,11 @@ impl FileAction {
                 let Some(path) = zip().pick_file() else {
                     return Ok(None);
                 };
-                let summary = backup::inspect_backup(&path)?;
+                let summary = backup::inspect_local(db, &path)?;
                 if !confirm(&format!(
-                    "Zastąpić bieżące dane zweryfikowaną kopią?\n\n{}\nUtworzono {}\nWersja aplikacji {} • Schemat {} • Pliki {}\n\nPrzed przywróceniem powstanie kopia bezpieczeństwa.",
+                    "Zastąpić bieżące dane zweryfikowaną kopią?\n\n{}\n{}\n\nPrzed przywróceniem powstanie kopia bezpieczeństwa.",
                     path.display(),
-                    summary.created_at_utc,
-                    summary.app_version,
-                    summary.schema_version,
-                    summary.file_count
+                    describe(&summary)
                 )) {
                     return Ok(None);
                 }
@@ -97,6 +95,13 @@ impl FileAction {
                 format!(
                     "Przywrócono dane. Kopia bezpieczeństwa w {}",
                     result.recovery_backup_path.display()
+                )
+            }
+            Self::Integrity => {
+                let contents = backup::check_integrity(db)?;
+                format!(
+                    "Baza i dokumenty są spójne. Faktury {} • Szkice {} • Kontrahenci {} • Katalog {}",
+                    contents.invoices, contents.drafts, contents.customers, contents.items
                 )
             }
             Self::OpenFolder => {
@@ -109,12 +114,29 @@ impl FileAction {
         Ok(Some(message))
     }
 }
+pub fn describe(summary: &backup::BackupSummary) -> String {
+    let c = &summary.contents;
+    format!(
+        "Utworzono {}  •  Wersja {}  •  Schemat {}\nFaktury {}  •  Szkice {}\nKontrahenci {}  •  Pozycje katalogu {}\nPliki {}  •  Rozmiar {} KiB",
+        backup::local_time(&summary.created_at_utc),
+        summary.app_version,
+        summary.schema_version,
+        c.invoices,
+        c.drafts,
+        c.customers,
+        c.items,
+        summary.file_count,
+        summary.size_bytes.div_ceil(1024)
+    )
+}
+
 pub fn print_document(
+    db: &DatabaseState,
     doc: &dualzone_garage_lib::services::document::Document,
     options: dualzone_garage_lib::services::document::PrintOptions,
 ) -> Result<bool, AppError> {
     use std::os::windows::process::CommandExt;
-    let dir = tempfile::tempdir()?;
+    let dir = db.temporary_directory()?;
     for n in 0..doc.count() {
         std::fs::write(
             dir.path().join(format!("{n:08}.png")),
@@ -131,6 +153,7 @@ pub fn print_document(
             .env("DZ_PRINT_FOLDER", dir.path())
             .args(["-NoProfile", "-STA", "-Command", include_str!("print.ps1")])
             .status()?;
+    dir.close()?;
     match status.code() {
         Some(0) => Ok(true),
         Some(2) => Ok(false),
@@ -138,5 +161,38 @@ pub fn print_document(
             "print",
             "Nie udało się wydrukować faktury. Sprawdź drukarkę.",
         )),
+    }
+}
+
+pub fn write_new_pdf(path: &std::path::Path, data: &[u8]) -> Result<(), AppError> {
+    let parent = path
+        .parent()
+        .ok_or_else(|| AppError::new("pdf", "Nieprawidłowa ścieżka."))?;
+    let mut tmp = tempfile::NamedTempFile::new_in(parent)?;
+    std::io::Write::write_all(&mut tmp, data)?;
+    tmp.as_file().sync_all()?;
+    tmp.persist_noclobber(path).map_err(|e| {
+        if e.error.kind() == std::io::ErrorKind::AlreadyExists {
+            AppError::new(
+                "pdf",
+                "Plik już istnieje. Wybierz inną nazwę, aby zachować oba dokumenty.",
+            )
+        } else {
+            e.error.into()
+        }
+    })?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn concurrent_export_cannot_replace_a_preexisting_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("test.pdf");
+        super::write_new_pdf(&path, b"first").unwrap();
+        assert!(super::write_new_pdf(&path, b"second").is_err());
+        assert_eq!(std::fs::read(path).unwrap(), b"first");
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
     }
 }

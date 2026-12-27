@@ -377,7 +377,7 @@ impl Workspace {
                     move |db| {
                         let doc = Document::new(&invoices::issued(db, id)?)?;
                         if print {
-                            files::print_document(&doc, Default::default())
+                            files::print_document(db, &doc, Default::default())
                         } else {
                             Preview::export(&doc)
                         }

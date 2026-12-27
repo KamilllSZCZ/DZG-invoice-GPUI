@@ -280,7 +280,14 @@ pub fn history(
 }
 
 pub(super) fn check_archive(c: &Connection) -> Result<(), AppError> {
-    let mut stmt=c.prepare("SELECT snapshot,number,net_grosz,vat_grosz,gross_grosz,customer,issue_date,currency FROM invoices")?;
+    let mut stmt = c.prepare(
+        "SELECT snapshot,number,net_grosz,vat_grosz,gross_grosz,customer,
+        issue_date,currency,customer_id FROM invoices",
+    )?;
+    let mut reserved = c.prepare(
+        "SELECT EXISTS(SELECT 1 FROM issued_numbers
+        WHERE document_type='invoice' AND formatted_number=?1)",
+    )?;
     let mut rows = stmt.query([])?;
     while let Some(r) = rows.next()? {
         let raw: String = r.get(0)?;
@@ -288,9 +295,21 @@ pub(super) fn check_archive(c: &Connection) -> Result<(), AppError> {
             let i: Invoice = decode(&raw)?;
             // Current contact validation must not reject previously issued invoices.
             check_required(&i.data, base_errors(&i.data))?;
-            if i.number!=number||i.amounts!=totals(&i.data.lines)?||i.rows!=i.data.lines.iter().map(calculate).collect::<Result<Vec<_>,_>>()?
- || i.amounts.net!=r.get::<_,i64>(2)?||i.amounts.vat!=r.get::<_,i64>(3)?||i.amounts.gross!=r.get::<_,i64>(4)?
- || !c.query_row("SELECT EXISTS(SELECT 1 FROM issued_numbers WHERE document_type='invoice' AND formatted_number=?1)",[number],|r|r.get::<_,bool>(0))?{return Err(invalid("Niespójna faktura w kopii."))}
+            if i.number != number
+                || i.amounts != totals(&i.data.lines)?
+                || i.rows
+                    != i.data
+                        .lines
+                        .iter()
+                        .map(calculate)
+                        .collect::<Result<Vec<_>, _>>()?
+                || i.amounts.net != r.get::<_, i64>(2)?
+                || i.amounts.vat != r.get::<_, i64>(3)?
+                || i.amounts.gross != r.get::<_, i64>(4)?
+                || !reserved.query_row([number], |r| r.get::<_, bool>(0))?
+            {
+                return Err(invalid("Niespójne dane wystawionej faktury."));
+            }
             i.data
         } else {
             decode::<Draft>(&raw)?
@@ -298,6 +317,7 @@ pub(super) fn check_archive(c: &Connection) -> Result<(), AppError> {
         if data.buyer.name != r.get::<_, String>(5)?
             || data.issued != r.get::<_, String>(6)?
             || data.currency != r.get::<_, String>(7)?
+            || data.customer_id != r.get::<_, Option<i64>>(8)?
         {
             return Err(invalid("Niespójny indeks dokumentów."));
         }

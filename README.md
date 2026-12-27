@@ -6,7 +6,7 @@
 </p>
 
 <p align="center">
-  <code>Wydanie testowe 0.7.0</code> &nbsp; <code>Windows x64</code> &nbsp; <code>Rust + GPUI</code> &nbsp; <code>SQLite</code>
+  <code>Wydanie testowe 0.8.0</code> &nbsp; <code>Windows x64</code> &nbsp; <code>Rust + GPUI</code> &nbsp; <code>SQLite</code>
 </p>
 
 <p align="center">
@@ -27,7 +27,7 @@
 | **Wersje robocze** | Wróć do szkicu lub odzyskaj zmiany po awarii. Numer zostanie nadany przy wystawieniu. |
 | **Kartoteki** | Sprawdź dane kontaktowe i dokumenty kontrahenta. Filtruj usługi i produkty, porównuj ceny netto i duplikuj wpisy katalogu. |
 | **Ustawienia** | Uzupełnij dane firmy, sprawdź logo, następny numer i wygląd dokumentu. Dostosuj domyślne wartości, motyw i odstępy. |
-| **Kopie zapasowe** | Zapisz dane w archiwum ZIP i przywróć je po kontroli integralności oraz potwierdzeniu operacji. |
+| **Kopie zapasowe** | Ustaw harmonogram lokalny, wybierz katalog, sprawdź historię kopii i integralność bazy. Przed przywróceniem zobaczysz zawartość ZIP. |
 
 ## Instalacja
 
@@ -35,13 +35,13 @@ Jeśli masz gotowe wydanie, wybierz jeden z dwóch plików w lokalnym katalogu `
 
 | Wariant | Plik | Sposób uruchomienia |
 | --- | --- | --- |
-| **Instalator MSI** | `DualZoneGarage-0.7.0-x64.msi` | Zainstaluj program na swoim koncie Windows i otwórz go z menu Start. |
+| **Instalator MSI** | `DualZoneGarage-0.8.0-x64.msi` | Zainstaluj program na swoim koncie Windows i otwórz go z menu Start. |
 | **Bez instalacji** | `dualzone-garage.exe` | Uruchom plik bezpośrednio. |
 
 Pakiet testowy nie jest podpisany cyfrowo.
 
 > [!IMPORTANT]
-> Oba warianty korzystają z tego samego profilu. Przed pierwszym uruchomieniem na istniejącej bazie zamknij program i [skopiuj cały profil](#dane-i-kopie-zapasowe). Przejście z 0.6.0 na 0.7.0 zachowuje **schemat 6**. Starsze bazy są aktualizowane automatycznie. Wersja 0.5.0 nie otworzy schematu 6, a 0.6.0 nie obsługuje nowych szablonów. Do powrotu użyj kopii sprzed aktualizacji.
+> Oba warianty korzystają z tego samego profilu. Przed pierwszym uruchomieniem na istniejącej bazie zamknij program i [skopiuj cały profil](#dane-i-kopie-zapasowe). Wersje 0.6.0, 0.7.0 i 0.8.0 używają **schematu 6**. Przed migracją starszej bazy program tworzy i sprawdza kopię bezpieczeństwa. Wersja 0.5.0 nie otworzy schematu 6, a 0.6.0 nie obsługuje nowych szablonów. Do powrotu użyj kopii sprzed aktualizacji.
 
 ## Praca z interfejsem
 
@@ -78,7 +78,7 @@ Po aktualizacji z 0.6.0 wybór **DZG** odpowiada **Dual Zone Garage**. Zmiana sz
 
 - **Cała strona** pokazuje kartkę wraz ze stopką. **Szerokość** ułatwia czytanie tabeli. Przyciski **−** i **+** zmieniają skalę w zakresie 10–200%, a **1:1** przywraca 100%.
 - Użyj strzałek lub kliknij miniaturę. Dla długich dokumentów podgląd wczytuje miniatury w grupach po cztery i udostępnia skok na początek oraz koniec.
-- Po wystawieniu wybierz **Zapisz PDF**. Dla numeru `1/2028` program zaproponuje `Faktura-1-2028.pdf`. Plik A4 zawiera tekst i osadzone czcionki [Lato](assets/fonts/OFL.txt).
+- Po wystawieniu wybierz **Zapisz PDF** i podaj wolną nazwę. Program zachowa istniejący plik, jeśli nazwy się powtórzą. Dla numeru `1/2028` program zaproponuje `Faktura-1-2028.pdf`. Plik A4 zawiera tekst i osadzone czcionki [Lato](assets/fonts/OFL.txt).
 - W podglądzie wystawionej faktury wybierz **Drukuj**, kolor lub skalę szarości oraz 150 albo 300 dpi. Druk bezpośrednio z listy faktur używa koloru i 300 dpi. Program dopasowuje kartkę do dostępnego obszaru wydruku.
 
 ### Autozapis i odzyskiwanie
@@ -120,7 +120,31 @@ Aplikacja przechowuje profil lokalnie. Aby go otworzyć, wklej poniższą ście�
 - **Podczas pracy** korzystaj z kopii ZIP. Program sprawdza integralność archiwum i prosi o potwierdzenie przed odtworzeniem danych.
 - **Po odinstalowaniu** przez MSI profil pozostaje na dysku.
 
-Od wersji 0.5.0 aplikacja zapamiętuje w profilu czas ostatniego udanego eksportu ZIP. To informacja o eksporcie, bez sprawdzania dostępności pliku. Dla dokumentów sprzed aktualizacji kolejność ostatnich zmian wynika z identyfikatora do czasu kolejnego zapisu. Nie uruchamiaj dwóch wersji programu na tym samym profilu.
+### Jak ustawić kopie automatyczne
+
+Wybierz **Kopie zapasowe → Kopie automatyczne**. Ustawienia zapisują się od razu. Program sprawdza termin przy uruchomieniu i co minutę podczas pracy. Zaległą kopię wykona po ponownym otwarciu programu.
+
+| Ustawienie | Domyślnie | Dostępne opcje |
+| --- | --- | --- |
+| Częstotliwość | Codziennie | Co godzinę, co 24 godziny, co 7 dni lub wyłączone |
+| Katalog | `backups\` w profilu | **Wybierz katalog** na dysku lokalnym lub zewnętrznym |
+| Liczba kopii | 7 | 3, 7, 14 albo 30 |
+
+Po zapisaniu i zweryfikowaniu nowej kopii program może usunąć starsze, niezmienione kopie automatyczne z wybranego katalogu. Kopie ręczne, pliki z poprzedniego katalogu i kopie bezpieczeństwa zostają na dysku. Gdy dysk jest odłączony, podłącz go ponownie lub wybierz inny katalog.
+
+**Ostatnia poprawna kopia** wskazuje najnowszy zarejestrowany ZIP zgodny z odciskiem zapisanym przy tworzeniu. **Odśwież** ponawia sprawdzenie. **Sprawdź** w historii otwiera szczegóły po pełnej weryfikacji archiwum. Historia obejmuje do 200 wpisów od wersji 0.8.0. Czas ostatniego ręcznego eksportu jest osobną informacją.
+
+### Przenoszenie danych i odzyskiwanie
+
+1. Na komputerze źródłowym wybierz **Utwórz kopię**. Przenieś utworzony ZIP na drugi komputer na chronionym nośniku.
+2. W aplikacji docelowej wybierz **Kopie zapasowe → Przywróć z kopii**. Porównaj datę, wersję, rozmiar i liczby faktur, szkiców, kontrahentów oraz pozycji katalogu.
+3. Potwierdź wyłącznie właściwą kopię. Operacja zastępuje bazę i zasoby firmy. Przed podmianą program zapisuje bieżący stan w `recovery\`. Harmonogram i historia pozostają na komputerze docelowym.
+4. Wybierz **Sprawdź integralność** i sprawdź ostatni dokument. Po migracji sprawdź także ustawienia firmy oraz numerację.
+
+Jeżeli uszkodzona baza uniemożliwia uruchomienie, zamknij aplikację i zabezpiecz cały katalog profilu, w tym `recovery\` i `backups\`. Zachowaj oryginał pod inną nazwą. Uruchom program z nowym profilem i przywróć ostatni sprawdzony ZIP. Bez prawidłowej kopii zachowaj uszkodzone pliki do odzyskiwania.
+
+> [!IMPORTANT]
+> ZIP zawiera dane firmy i klientów. Program nie szyfruje archiwum. Ogranicz dostęp do katalogu i trzymaj dodatkową kopię na osobnym nośniku. Nie uruchamiaj dwóch wersji na tym samym profilu.
 
 ### Lokalny dziennik błędów
 
@@ -159,7 +183,7 @@ cargo build --locked
 
 [Konfiguracja GitHub Actions](.github/workflows/ci.yml) obejmuje również sprawdzenie kodu aplikacji pod kątem `unwrap()`, `expect()` i `panic!` oraz audyt RustSec. Lokalnie audyt można wykonać poleceniem `cargo audit --file Cargo.lock` po zainstalowaniu narzędzia `cargo-audit`. Pobranie aktualnej bazy zgłoszeń wymaga internetu.
 
-[Testy integracyjne](tests/invoice_flow.rs) obejmują m.in. wycofywanie transakcji, współbieżność, kopie zapasowe i PDF. [Testy dokumentów](tests/document_output.rs) obejmują trzy szablony, zgodność starszych faktur, dokument z 1000 pozycji i oba rozmiary wydruku. Dwa dodatkowe testy wymagają pulpitu Windows i korzystają z osobnych profili tymczasowych.
+[Testy integracyjne](tests/invoice_flow.rs) obejmują m.in. wycofywanie transakcji, współbieżność, kopie zapasowe i PDF. [Testy dokumentów](tests/document_output.rs) obejmują trzy szablony, zgodność starszych faktur, dokument z 1000 pozycji i oba rozmiary wydruku. [Próby awarii](tests/data_safety.rs) obejmują wymuszone zakończenie procesu testowego, limit stron SQLite, utratę prawa zapisu do folderu tymczasowego, uszkodzenia oraz transfer między profilami. Dwa dodatkowe testy wymagają pulpitu Windows i korzystają z osobnych profili tymczasowych.
 
 <details>
 <summary><strong>Przykłady PDF i obrazy do porównania</strong></summary>
@@ -184,7 +208,7 @@ W `target/verify070/` powstają dokumenty z fikcyjnymi danymi i obrazy stron. Po
 cargo test --locked --bin dualzone-garage renders_all_pages -- --ignored --nocapture
 ```
 
-Test sprawdza 16 widoków w trzech motywach i obu gęstościach, wpisywanie tekstu i zmianę fokusu, szybką nawigację, ponowne kliknięcia, próbę zamknięcia podczas operacji oraz zapis szkicu, anulowanie, wystawienie z testowym potwierdzeniem i podgląd. W podglądzie sprawdza zmianę strony, miniatury, zachowanie powiększenia i granice obrazu po dopasowaniu. Po zamknięciu testowego okna bez odrzucania zmian sprawdza odzyskanie ostatniej edycji w ponownie otwartej bazie.
+Test sprawdza 16 widoków w trzech motywach i obu gęstościach, wpisywanie tekstu i zmianę fokusu, szybką nawigację, ponowne kliknięcia, próbę zamknięcia podczas operacji oraz zapis szkicu, anulowanie, wystawienie z testowym potwierdzeniem i podgląd. W sekcji kopii kontroluje utworzenie ZIP, zmianę częstotliwości i limitu oraz integralność dokumentów. W podglądzie sprawdza zmianę strony, miniatury, zachowanie powiększenia i granice obrazu po dopasowaniu. Po zamknięciu testowego okna bez odrzucania zmian sprawdza odzyskanie ostatniej edycji w ponownie otwartej bazie.
 
 Zmienna `DZ_TEST_SCALE` w teście ustawia rozmiar okna odpowiadający przestrzeni dostępnej na ekranie Full HD. Przyjmuje procent od `100` do `200` lub `minimum` dla okna 680 × 440. Test nie zmienia ustawień DPI Windows.
 
@@ -226,5 +250,6 @@ WiX zgłasza ostrzeżenie `ICE91` związane z instalacją w profilu użytkownika
 ### Dokumentacja projektu
 
 - [Historia zmian](CHANGELOG.md) zawiera opis wydań i zasady wersjonowania.
+- [Architektura aplikacji](architecture.md) opisuje odpowiedzialność warstw, przepływ danych i zabezpieczenia.
 - [Plan projektu](PROJECT_PLAN.md) opisuje zakres aplikacji, strukturę kodu i etapy prac.
 - [Archiwum Tauri 0.1.0](archive/tauri-0.1.0.zip) zawiera poprzedni kod i dokumentację. Możesz je pominąć przy kompilacji.

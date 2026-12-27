@@ -85,12 +85,7 @@ impl Preview {
         {
             return Err(AppError::new("pdf", "Wybierz nazwę z rozszerzeniem .pdf."));
         }
-        let mut tmp = tempfile::NamedTempFile::new_in(
-            path.parent()
-                .ok_or_else(|| AppError::new("pdf", "Nieprawidłowa ścieżka."))?,
-        )?;
-        std::io::Write::write_all(&mut tmp, &document.pdf()?)?;
-        tmp.persist(path).map_err(|e| e.error)?;
+        files::write_new_pdf(&path, &document.pdf()?)?;
         Ok(true)
     }
 }
@@ -142,8 +137,8 @@ impl Workspace {
         self.operation(
             w,
             cx,
-            move |_| match print {
-                Some(options) => files::print_document(&doc, options),
+            move |db| match print {
+                Some(options) => files::print_document(db, &doc, options),
                 None => Preview::export(&doc),
             },
             move |v, done, _, _| {

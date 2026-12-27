@@ -32,6 +32,7 @@ impl DatabaseState {
                 "Aplikacja korzystająca z tych danych jest już uruchomiona.",
             )
         })?;
+        clean_work(&root)?;
         let mut state = Self::open(root)?;
         state.instance_lock = Some(lock);
         Ok(state)
@@ -41,15 +42,15 @@ impl DatabaseState {
         let assets_dir = active_data_dir.join("assets");
         let recovery_dir = data_dir.join("recovery");
         let rollback = data_dir.join("data-rollback");
-        if rollback.exists() {
-            if rollback.join("restore-committed").is_file() {
-                if !active_data_dir.is_dir() {
+        let committed = rollback.join("restore-committed").is_file();
+        if rollback.try_exists()? {
+            if committed {
+                if !active_data_dir.join("app.sqlite").is_file() {
                     return Err(AppError::new(
                         "recovery_required",
                         "Brak zatwierdzonego katalogu danych. Zachowano katalog odzyskiwania.",
                     ));
                 }
-                fs::remove_dir_all(&rollback)?;
             } else {
                 fs::create_dir_all(&recovery_dir)?;
                 let interrupted = recovery_dir.join(format!(
@@ -71,12 +72,28 @@ impl DatabaseState {
                 }
             }
         }
+        let path = active_data_dir.join("app.sqlite");
+        if (!path.try_exists()?
+            && (data_dir.join("backups.json").try_exists()? || assets_dir.try_exists()?))
+            || (path.try_exists()? && fs::metadata(&path)?.len() == 0)
+        {
+            return Err(AppError::new(
+                "recovery_required",
+                "Brak bazy profilu lub baza jest pusta. Zachowaj katalog profilu i odtwórz sprawdzoną kopię ZIP w nowym profilu.",
+            ));
+        }
         fs::create_dir_all(&assets_dir)?;
         fs::create_dir_all(&recovery_dir)?;
 
-        let connection = Self::connect(&active_data_dir)?;
+        let connection = Self::connect(&active_data_dir).map_err(|error| {
+            if error.code == "database_error" {
+                AppError::new("recovery_required", "Nie można otworzyć bazy. Sprawdź dostęp do profilu. W razie uszkodzenia zachowaj profil i odtwórz sprawdzoną kopię ZIP w nowym profilu.")
+            } else {
+                error
+            }
+        })?;
 
-        Ok(Self {
+        let state = Self {
             instance_lock: None,
             assets_lock: Mutex::new(()),
             connection: Mutex::new(Some(connection)),
@@ -84,7 +101,20 @@ impl DatabaseState {
             data_dir: active_data_dir,
             assets_dir,
             recovery_dir,
-        })
+        };
+        state.with_connection(|c| {
+            let version: u32 = c.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+            if version > 0 && version < migrations::LATEST_VERSION {
+                crate::services::backup::before_migration(&state, c, version)?;
+            }
+            migrations::run(c)?;
+            Ok(())
+        })?;
+        if committed {
+            // Keep the rollback set until the replacement database has actually opened.
+            fs::remove_dir_all(&rollback)?;
+        }
+        Ok(state)
     }
 
     pub fn with_connection<T>(
@@ -135,11 +165,36 @@ impl DatabaseState {
     }
 
     fn connect(dir: &Path) -> Result<Connection, AppError> {
-        let mut c = Connection::open(dir.join("app.sqlite"))?;
+        let c = Connection::open(dir.join("app.sqlite"))?;
         c.pragma_update(None, "foreign_keys", true)?;
         c.busy_timeout(std::time::Duration::from_secs(5))?;
-        migrations::run(&mut c)?;
+        let health: String = c.query_row("PRAGMA quick_check(1)", [], |r| r.get(0))?;
+        if health != "ok" {
+            return Err(AppError::new(
+                "recovery_required",
+                "Baza jest uszkodzona. Zachowaj profil i odtwórz sprawdzoną kopię w nowym profilu.",
+            ));
+        }
         Ok(c)
+    }
+
+    pub fn temporary_directory(&self) -> Result<tempfile::TempDir, AppError> {
+        let root = self.profile_dir.join("work");
+        fs::create_dir_all(&root)?;
+        if !fs::symlink_metadata(&root)?.is_dir()
+            || root.canonicalize()?.parent() != Some(&self.profile_dir.canonicalize()?)
+        {
+            return Err(AppError::new(
+                "filesystem_error",
+                "Nieprawidłowy katalog roboczy.",
+            ));
+        }
+        let dir = tempfile::Builder::new()
+            .prefix("dzg-")
+            .rand_bytes(16)
+            .tempdir_in(root)?;
+        fs::File::create_new(dir.path().join(".dzg-work"))?;
+        Ok(dir)
     }
 
     pub fn assets_dir(&self) -> &Path {
@@ -149,6 +204,38 @@ impl DatabaseState {
     pub fn recovery_dir(&self) -> &Path {
         &self.recovery_dir
     }
+}
+
+// Only the instance holding the profile lock can remove interrupted work.
+fn clean_work(profile: &Path) -> Result<(), AppError> {
+    let root = profile.join("work");
+    if !root.try_exists()? {
+        return Ok(());
+    }
+    let full = root.canonicalize()?;
+    if !fs::symlink_metadata(&root)?.is_dir() || full.parent() != Some(&profile.canonicalize()?) {
+        return Err(AppError::new(
+            "filesystem_error",
+            "Nieprawidłowy katalog roboczy.",
+        ));
+    }
+    for entry in fs::read_dir(&root)? {
+        let entry = entry?;
+        let path = entry.path();
+        if entry.file_type()?.is_dir()
+            && entry
+                .file_name()
+                .to_str()
+                .and_then(|n| n.strip_prefix("dzg-"))
+                .is_some_and(|s| s.len() == 16 && s.bytes().all(|c| c.is_ascii_alphanumeric()))
+            && path.canonicalize()?.parent() == Some(&full)
+            && fs::symlink_metadata(path.join(".dzg-work"))
+                .is_ok_and(|m| m.is_file() && m.len() == 0)
+        {
+            fs::remove_dir_all(path)?;
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]

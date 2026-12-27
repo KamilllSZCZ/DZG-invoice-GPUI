@@ -82,11 +82,7 @@ impl Workspace {
             self.refresh_series(cx);
         }
         if page == Page::Backup {
-            self.query(
-                cx,
-                |db| Ok(backup::last_export(db)),
-                |v, stamp| v.last_export = stamp,
-            );
+            self.load_backups(cx);
         }
         if let Some(dir) = page.directory() {
             self.search(dir, cx)

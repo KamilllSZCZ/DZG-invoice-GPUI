@@ -1,8 +1,8 @@
 # Dual Zone Garage — plan projektu
 
-**Wydanie testowe 0.7.0** · Windows x64 · Rust 2024 · GPUI Kit 1.0.0 · GPUI 0.3.0 · SQLite, schemat 6
+**Wydanie testowe 0.8.0** · Windows x64 · Rust 2024 · GPUI Kit 1.0.0 · GPUI 0.3.0 · SQLite, schemat 6
 
-[Instrukcja użytkownika i kompilacji](README.md) · [Zasady pracy nad kodem](AGENTS.md) · [Testy i wyniki](#testy-i-wyniki) · [Dalsze prace](#dalsze-prace)
+[Instrukcja użytkownika i kompilacji](README.md) · [Architektura](architecture.md) · [Zasady pracy nad kodem](AGENTS.md) · [Testy i wyniki](#testy-i-wyniki) · [Dalsze prace](#dalsze-prace)
 
 ## Cel i zakres
 
@@ -14,7 +14,7 @@ Podstawowy zakres MVP jest zaimplementowany. Wydanie pozostaje testowe. Przed u�
 
 [Menu i definicje formularzy](src/form.rs) obejmują 10 pozycji, w tym ustawienia otwierane na danych firmy. Cztery pozostałe zakładki ustawień i dwa edytory kartotek dają łącznie 16 widoków.
 
-| Pozycja menu | Zakres w wersji 0.7.0 |
+| Pozycja menu | Zakres w wersji 0.8.0 |
 | --- | --- |
 | **Pulpit** | Firma i data, szybkie tworzenie faktury, miesiąc, rok lub cały okres, liczba faktur, kwoty netto, VAT i brutto według waluty. Liczba szkiców, ostatnie dokumenty i czas eksportu są niezależne od okresu. |
 | **Nowa faktura** | Dane stron, podpowiedzi i zapis nabywcy, kalendarz, skróty płatności i katalog. Pozycje można opisać, skopiować, przestawić i objąć rabatem. Formularz pokazuje błędy przy polach, sumy według stawek VAT i stan autozapisu. Uwagi trafiają do podglądu bez numeru oraz na wystawioną fakturę. |
@@ -22,7 +22,7 @@ Podstawowy zakres MVP jest zaimplementowany. Wydanie pozostaje testowe. Przed u�
 | **Wersje robocze** | Osobna lista szkiców, domyślnie od ostatniego zapisu. Wyszukiwanie, edycja, usuwanie po potwierdzeniu i dostęp do szkiców odzyskanych po awarii. |
 | **Kontrahenci** | Wyszukiwanie po nazwie, NIP, adresie i kontakcie, ostrzeżenie o podobnym wpisie, szczegóły i powiązane dokumenty. Powiązanie chroni wpis przed usunięciem. |
 | **Usługi i produkty** | Filtry rodzaju, sortowanie, edycja i duplikowanie. Wpis zawiera nazwę, rodzaj, jednostkę, cenę netto i oznaczenie podatku. |
-| **Kopie zapasowe** | Eksport ZIP, sprawdzenie i odtworzenie kopii po potwierdzeniu, czas ostatniego eksportu i otwieranie katalogu danych. |
+| **Kopie zapasowe** | Ręczne i automatyczne ZIP, wybór katalogu, częstotliwości i limitu, historia, ostatnia poprawna kopia, kontrola bazy i odtworzenie po sprawdzeniu zawartości oraz potwierdzeniu. |
 | **Ustawienia** | Dane firmy i logo, domyślne wartości, podgląd trzech dostępnych numerów i potwierdzanie zmian serii, szablony Classic, Modern i Dual Zone Garage oraz personalizacja. W czterech zakładkach poza danymi firmy można przywrócić wartości domyślne i zapisać zmiany. |
 | **Pomoc** | Instrukcje ze skrótami do właściwych ekranów. |
 | **O aplikacji** | Wersja, platforma i informacje o pracy lokalnej. |
@@ -41,7 +41,7 @@ Aplikacja składa się z programu `dualzone-garage` oraz biblioteki `dualzone_ga
 | Faktury | [calculation.rs](src/services/calculation.rs) liczy kwoty, [numbering.rs](src/services/numbering.rs) zarządza serią i licznikami okresów, a [invoices.rs](src/services/invoices.rs) odpowiada za szkice, walidację, wystawianie i podgląd roboczy. [register.rs](src/services/register.rs) obsługuje podsumowania i listy dokumentów. Gdy pola wyszukiwania tekstowego są puste, SQLite zwraca jedną stronę. Przy wyszukiwaniu usługa porównuje tekst z obsługą polskich liter i gromadzi wyniki tylko dla wybranej strony. Daty i terminy obsługuje `jiff`. |
 | Autozapis | [autosave.rs](src/ui/autosave.rs) planuje zapis w tle i wyświetla stan w edytorze. [recovery.rs](src/services/recovery.rs) przechowuje jedną kopię na profil. Po uzyskaniu dostępu do bazy sprawdza aktualność zlecenia, aby spóźniony zapis nie przywrócił odrzuconych zmian. |
 | Dokumenty i system Windows | [document.rs](src/services/document.rs) renderuje strony A4 według [nowego układu](src/services/document/layout.rs) lub [układu starszych faktur](src/services/document/legacy.rs). [files.rs](src/files.rs) obsługuje operacje na plikach i uruchamia [print.ps1](src/print.ps1). Biblioteka `rfd` udostępnia dialogi systemowe. |
-| Dane i kopie | [DatabaseState](src/db/mod.rs) zarządza połączeniem SQLite przez `rusqlite`, blokadą profilu i odzyskiwaniem danych. [backup.rs](src/services/backup.rs) tworzy, sprawdza i odtwarza kopie. |
+| Dane i kopie | [DatabaseState](src/db/mod.rs) zarządza połączeniem SQLite przez `rusqlite`, blokadą profilu i odzyskiwaniem danych. [backup.rs](src/services/backup.rs) tworzy, sprawdza i odtwarza kopie. [Harmonogram](src/services/backup/schedule.rs) korzysta z [modeli](src/models/backup.rs) i działa w tle niezależnie od [widoku kopii](src/ui/backups.rs). |
 
 ### System interfejsu od 0.4.0
 
@@ -99,13 +99,16 @@ Instalacja MSI i samodzielny EXE używają tego samego profilu. Blokada pozwala 
 ├── errors.log          Opcjonalny dziennik lokalny
 ├── last-export.utc     Opcjonalny czas eksportu ZIP od 0.5.0
 ├── instance.lock       Blokada profilu
+├── backups.json        Harmonogram i historia na tym komputerze
+├── backups\            Domyślny katalog automatycznych ZIP
+├── work\               Katalogi robocze wydruku i kopii
 ├── data\
 │   ├── app.sqlite      Baza danych
 │   └── assets\         Zasoby firmy
-└── recovery\           Kopie bezpieczeństwa przed odtworzeniem
+└── recovery\           Kopie sprzed migracji i odtworzenia
 ```
 
-[Mechanizm migracji](src/db/migrations.rs) odczytuje `PRAGMA user_version` i wykonuje kolejne skrypty w transakcjach. Program odrzuca schemat nowszy niż obsługiwany.
+[Mechanizm migracji](src/db/migrations.rs) odczytuje `PRAGMA user_version` i wykonuje wszystkie oczekujące skrypty w jednej transakcji. Program odrzuca schemat nowszy niż obsługiwany.
 
 | Wersja | Migracja | Zakres |
 | --- | --- | --- |
@@ -120,11 +123,20 @@ Nowe zapisy otrzymują rosnącą wartość `revision` w tej samej operacji co za
 
 **Wersja 0.5.0 nie otworzy bazy po migracji do schematu 6.** Przed migracją istniejącego profilu należy zamknąć aplikację i skopiować cały katalog profilu. Przed odtworzeniem ZIP program sprawdza zawartość, sumy kontrolne i spójność bazy. Po potwierdzeniu tworzy kopię bezpieczeństwa. Przy ponownym uruchomieniu potrafi odzyskać dane po przerwanym odtwarzaniu.
 
+### Zabezpieczenia od 0.8.0
+
+- Program sprawdza termin kopii po uruchomieniu, a następnie co minutę podczas pracy. Dostępne są odstępy 1, 24 lub 168 godzin i wyłączenie harmonogramu. Domyślnie kopia powstaje co dobę. Brak wybranego dysku powoduje komunikat i ponowienie próby.
+- Program przechowuje 3, 7, 14 albo 30 poprawnych automatycznych kopii w aktywnym katalogu. Domyślny limit to 7. Usuwanie starszych plików wymaga opublikowania kolejnego ZIP, wpisu w historii, zgodnej ścieżki oraz odcisku archiwum. Kopie ręczne i bezpieczeństwa pozostają poza limitem.
+- Historia zawiera do 200 wpisów. Podczas jej wczytywania program szuka najnowszego dostępnego pliku zgodnego z zapisanym odciskiem. Przycisk **Sprawdź** weryfikuje pełną zawartość ZIP. Podgląd przed odtworzeniem pokazuje rozmiar, wersję, liczbę plików, dokumentów i wpisów kartotek. Sprawdzenie bazy obejmuje SQLite, relacje, schemat, wyzwalacze, indeksy, ustawienia, logo i spójność dokumentów.
+- Przed migracją profilu ze schematu 1–5 powstaje ZIP w `recovery\`. Program wykonuje próbę migracji w rozpakowanej kopii. Dopiero po weryfikacji rozpoczyna zmianę aktywnej bazy. Przejście z 0.7.0 na 0.8.0 nie zmienia schematu 6.
+- ZIP w formacie 1 przenosi bazę i zasoby firmy. Ustawienia harmonogramu i historię program zapisuje poza archiwum. [Instrukcja przenoszenia i odzyskiwania](README.md#przenoszenie-danych-i-odzyskiwanie) obejmuje również przypadek, w którym uszkodzenie uniemożliwia uruchomienie programu.
+- Eksport ZIP i PDF nie zastępuje już istniejącego pliku. ZIP otrzymuje wolną nazwę z kolejnym sufiksem, a PDF wymaga wyboru wolnej nazwy. Przy uruchomieniu po awarii program sprząta oznaczone katalogi robocze dopiero po uzyskaniu blokady profilu.
+
 ## Budowanie i dystrybucja
 
 - [README](README.md) zawiera wymagania środowiska, polecenia Cargo i scenariusz testu interaktywnego. Po pobraniu zależności można uruchomić program przez `cargo run --locked --offline`.
 - [Skrypt wydania](installer/build.ps1) uruchamiany w PowerShell 7 kompiluje program w trybie `release`, pobiera WiX 3.14.1 i weryfikuje sumę SHA-256. [Definicja MSI](installer/garage.wxs) używa [ikony aplikacji](installer/garage.ico) i instaluje program dla bieżącego użytkownika.
-- W lokalnym katalogu `dist/` powstają `dualzone-garage.exe` i `DualZoneGarage-0.7.0-x64.msi`. Pakiet testowy nie jest podpisany cyfrowo. Ostrzeżenie WiX `ICE91` dotyczy instalacji w profilu użytkownika.
+- W lokalnym katalogu `dist/` powstają `dualzone-garage.exe` i `DualZoneGarage-0.8.0-x64.msi`. Pakiet testowy nie jest podpisany cyfrowo. Ostrzeżenie WiX `ICE91` dotyczy instalacji w profilu użytkownika.
 - Git pomija `dist/` i `target/`. Katalog `target/` zawiera odtwarzalne pliki robocze. Po `cargo clean` kolejna kompilacja instalatora ponownie pobiera WiX.
 - [Przykładowa faktura PDF](docs/example-invoice.pdf) zawiera dane testowe. [Archiwum Tauri 0.1.0](archive/tauri-0.1.0.zip) zachowuje wcześniejszy kod i dokumentację poza aktywnym procesem budowania.
 
@@ -132,31 +144,38 @@ Zasady wersjonowania i opis zmian zawiera [CHANGELOG.md](CHANGELOG.md). [Windows
 
 ## Testy i wyniki
 
-Wyniki kontroli wydania 0.7.0 na Windows x64 z 26 grudnia 2026 r. Testy bazy i interfejsu korzystały z profili tymczasowych. Wcześniejsze pomiary i próby instalacji mają osobne oznaczenia wersji.
+Wyniki kontroli wydania 0.8.0 na Windows x64 z 27 grudnia 2026 r. Testy bazy i interfejsu korzystały z profili tymczasowych. Wcześniejsze pomiary i próby instalacji mają osobne oznaczenia wersji.
 
 | Obszar | Dotychczasowa weryfikacja |
 | --- | --- |
-| Rust i SQLite | Przeszło 86 testów domyślnych, w tym 19 [testów przebiegu fakturowania](tests/invoice_flow.rs) i 4 [testy dokumentów](tests/document_output.rs). Formatowanie, Clippy i kompilacja zakończyły się powodzeniem. Dwa testy wymagające pulpitu uruchomiono osobno. |
+| Rust i SQLite | Przeszło 100 testów domyślnych, w tym 8 [prób awarii i odzyskiwania](tests/data_safety.rs), 19 [testów przebiegu fakturowania](tests/invoice_flow.rs) i 4 [testy dokumentów](tests/document_output.rs). Formatowanie, Clippy i kompilacja zakończyły się powodzeniem. Dwa testy wymagające pulpitu uruchomiono osobno. |
 | GPUI | Test `renders_all_pages` objął 16 widoków, pola tekstowe, utratę i odzyskanie fokusu, 40 szybkich przejść, powtórzenie akcji, próbę zamknięcia okna podczas operacji i podgląd dokumentu. Sprawdzono ciemny, jasny i systemowy motyw oraz oba warianty odstępów. Tab i Shift+Tab w opisach oraz uwagach zmieniają fokus i zachowują treść. Po anulowaniu natywnego dialogu test sprawdza tekst, fokus i przewinięcie, a po zamknięciu okna odczytuje odzyskany szkic. |
-| Rozmiary okna | Test 0.7.0 objął okno 680 × 440 oraz rozmiary odpowiadające skali 100, 125, 150, 175 i 200% przy Full HD. Test zmieniał dostępną przestrzeń w pikselach logicznych. Zmiana rzeczywistego DPI i przenoszenie okna między ekranami pozostają do sprawdzenia. |
+| Rozmiary okna | Test 0.8.0 objął okno 680 × 440 oraz rozmiary odpowiadające skali 100, 125, 150, 175 i 200% przy Full HD. Test zmieniał dostępną przestrzeń w pikselach logicznych. Zmiana rzeczywistego DPI i przenoszenie okna między ekranami pozostają do sprawdzenia. |
 | Zużycie zasobów | W 0.3.0 zebrano dwie pięciosekundowe próbki w kompilacji debug na Windows x64. W spoczynku na pulpicie aplikacji zmierzono 0% CPU i 94,6 MiB pamięci roboczej, a w podglądzie około 0,18% CPU i 116,3–116,6 MiB. Pomiar nie obejmował długotrwałej pracy. |
-| Obsługa faktury | W `interactive_invoice` wpisano Łódź, dodano usługę z katalogu i wielowierszowy opis. Sprawdzono dopasowanie widoku, zmianę powiększenia, przejście miniaturą na stronę 3 z 3 i powrót do edycji. Po anulowaniu pierwszego potwierdzenia formularz zachował dane i przewinięcie. Po wystawieniu i ponownym otwarciu bazy test potwierdził numer 1/2028 i kwotę 131,97 PLN brutto. |
+| Obsługa faktury | W `interactive_invoice` sprawdzono automatyczny ZIP z jednym szkicem, jednym kontrahentem i jedną usługą. Anulowano wybór folderu i przywracanie danych. Następnie otwarto ten sam szkic, wpisano Łódź, dodano usługę i sprawdzono podgląd bez numeru. Po anulowaniu pierwszej próby wystawienia i zatwierdzeniu drugiej ponowny odczyt bazy potwierdził numer 1/2028 i kwotę 131,97 PLN. |
+| Harmonogram i historia | Przeszły testy wszystkich częstotliwości, wyłączenia, restartu, cofnięcia zegara, równoczesnych prób, odłączenia folderu oraz ochrony ręcznych, zmienionych i obcych ZIP. Test GPUI zmienił okres i limit, a następnie wywołał kontrolę bazy. |
+| Odporność na awarie | Wymuszono zakończenie pomocniczego procesu podczas otwartej transakcji SQLite. Ręczny szkic przetrwał, a zapis awaryjny odzyskano raz. Sprawdzono rzeczywistą odmowę zapisu w tymczasowym katalogu Windows, tryb tylko do odczytu i błąd pełnej bazy przez limit `max_page_count`. Nie zapełniano fizycznego dysku. |
+| Integralność i migracje | Przetestowano uszkodzony nagłówek, pusty i brakujący plik bazy, niespójny dokument, nieprawidłowy zapis awaryjny, brak indeksu, awarię przed migracją, wycofanie migracji wieloetapowej oraz zachowanie poprzednich danych po uszkodzeniu nowego zestawu. Zweryfikowano ZIP sprzed migracji oraz transfer do drugiego profilu z zachowaniem jego ustawień. |
+| Rejestr | `EXPLAIN QUERY PLAN` potwierdził wykorzystanie indeksów daty, kontrahenta i ostatniej zmiany. Przykładowy lokalny odczyt 20 stron po 20 wyników z 20 tys. rekordów z filtrem daty zajął około 10 ms w kompilacji testowej. |
+| Prywatność | Test dziennika potwierdził brak treści błędów i danych pól. Po anulowaniu wydruku w Windows katalog roboczy był pusty. Po zabiciu procesu testowego pozostałości usunięto przy ponownym otwarciu, a obcy katalog zachowano. |
 | Autozapis i awarie | Sprawdzono osobny szkic po odzyskaniu, zachowanie ręcznego zapisu, ponowne otwarcie bez duplikatu, odrzucenie zmian, spóźnione zapisy oraz wycofanie transakcji po błędzie zapisu lub wystawienia. |
 | Numeracja | Testy obejmują zmianę roku i miesiąca, daty poza kolejnością, kolizje wzorów, podgląd bez rezerwacji i współbieżne próby przydziału. |
 | Migracje do schematu 6 | Sprawdzono inicjalizację nowej bazy, migracje profili i odtworzenie ZIP ze schematów 4 i 5. Testy obejmują zachowanie szkicu i odczyt wcześniej wystawionej faktury. |
 | Zgodność z 0.2.2 | W ramach wcześniejszych prac na danych testowych sprawdzono odczyt istniejącej bazy i odtworzenie ZIP. Zawartość oraz kwoty były zgodne. Po odtworzeniu kolejna faktura otrzymała numer 2/2028. |
 | Zależności | Audyt Cargo.lock nie zgłosił znanych podatności. Ostrzeżenia o braku utrzymania obejmowały `paste`, `rustybuzz`, `ttf-parser`, `zbus_names`, `zvariant` i `zvariant_derive`. Trzy ostatnie nie wystąpiły w drzewie zależności Windows x64. |
-| Instalator | Dla 0.7.0 potwierdzono wersję MSI i zgodność sum SHA-256 plików EXE z MSI, `dist/` i kompilacji wydania. WiX zgłosił ICE91 dla instalacji na koncie użytkownika. Instalację, aktualizację, skrót w menu Start i odinstalowanie sprawdzono dotąd tylko dla przejścia z 0.2.1 do 0.2.2. |
+| Instalator | Dla 0.8.0 potwierdzono wersję MSI i zgodność sum SHA-256 plików EXE z MSI, `dist/` i kompilacji wydania. WiX zgłosił ICE91 dla instalacji na koncie użytkownika. Instalację, aktualizację, skrót w menu Start i odinstalowanie sprawdzono dotąd tylko dla przejścia z 0.2.1 do 0.2.2. |
 | Zgodność faktur | Testy obejmują starszą migawkę bez pola `layout`, zachowanie wyboru DZG po aktualizacji oraz przełączenie na Modern. Po usunięciu logo, zmianie szablonu i odtworzeniu ZIP obraz wystawionej faktury pozostał identyczny. |
-| PDF | Sprawdzono trzy szablony, osadzenie obu odmian Lato, format A4, polskie znaki, marginesy, nagłówki i numerację. Sprawdzono graniczną kwotę i fakturę z 1000 pozycji. Po eksporcie 67 stron odczytano pozycje 1–1000 bez luk i powtórzeń, 120 wierszy opisu oraz 148327,47 PLN brutto. |
-| Druk | Porównano podgląd, PDF i wydruki Microsoft Print to PDF dla [jednej strony](docs/example-invoice.pdf) (444,63 PLN) i trzech stron (5156,61 PLN). Użyto rastra 150 dpi w skali szarości i 300 dpi w kolorze. Sprawdzono obszar treści i zgodność obrazów. Osobno sprawdzono anulowanie okna drukowania. Druk na papierze pozostaje do sprawdzenia. |
+| PDF | W 0.7.0 sprawdzono trzy szablony, osadzenie obu odmian Lato, format A4, polskie znaki, marginesy, nagłówki i numerację. Sprawdzono graniczną kwotę i fakturę z 1000 pozycji. Po eksporcie 67 stron odczytano pozycje 1–1000 bez luk i powtórzeń, 120 wierszy opisu oraz 148327,47 PLN brutto. |
+| Druk | W 0.7.0 porównano podgląd, PDF i wydruki Microsoft Print to PDF dla [jednej strony](docs/example-invoice.pdf) (444,63 PLN) i trzech stron (5156,61 PLN). Użyto rastra 150 dpi w skali szarości i 300 dpi w kolorze. Sprawdzono obszar treści i zgodność obrazów. Osobno sprawdzono anulowanie okna drukowania. Druk na papierze pozostaje do sprawdzenia. |
 
 W wersji 0.6.0 podczas automatycznej próby z natywnym dialogiem Windows biblioteka `accesskit_windows` próbowała odczytać położenie pola po zamknięciu okna. Test czeka teraz 650 ms po przywróceniu fokusu przed symulacją zamknięcia. Dwie kolejne próby z natywnym dialogiem przeszły. Zmiana dotyczy wyłącznie testu. W widocznym potwierdzeniu Windows zachowuje znak `&` w nazwie, choć odczyt przez UI Automation może ten znak pominąć.
 
 ## Dalsze prace
 
+Kolejny etap 0.9.0 obejmuje optymalizację, ergonomię i obsługę klawiatury. Przy planowaniu zmian obowiązuje [opis architektury](architecture.md).
+
 - [ ] Sprawdzić na monitorach z różnym DPI przełączanie okna między ekranami oraz ostrość tekstu i ikon.
-- [ ] Sprawdzić instalację, aktualizację i odinstalowanie 0.7.0 na osobnym koncie testowym Windows.
+- [ ] Sprawdzić instalację, aktualizację i odinstalowanie 0.8.0 na osobnym koncie testowym Windows.
 - [ ] Sprawdzić wydruk na fizycznej drukarce w aktualnym wydaniu. Porównać polskie znaki, marginesy i podział stron z podglądem oraz PDF.
 - [ ] Przed użyciem produkcyjnym zweryfikować z księgowym zakres danych, szablon, numerację oraz [obliczenia i zaokrąglenia](docs/verification-0.6.0.md).
 

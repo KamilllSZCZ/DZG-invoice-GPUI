@@ -18,17 +18,10 @@ const MAX_ENTRY: u64 = 512 * 1024 * 1024;
 const MAX_ENTRIES: usize = 1024;
 const MAX_MANIFEST: u64 = 1024 * 1024;
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct BackupSummary {
-    pub path: PathBuf,
-    pub format_version: u16,
-    pub schema_version: u32,
-    pub app_version: String,
-    pub created_at_utc: String,
-    pub file_count: u32,
-    pub size_bytes: u64,
-    pub fingerprint: String,
-}
+pub mod schedule;
+pub use crate::models::backup::BackupSummary;
+use crate::models::backup::{Contents, Kind};
+
 #[derive(Debug, Serialize)]
 pub struct RestoreSummary {
     pub restored_schema_version: u32,
@@ -135,7 +128,13 @@ fn validate_limits(
     }
     Ok(())
 }
-fn summary(path: &Path, m: &Manifest, size: u64, fingerprint: String) -> BackupSummary {
+fn summary(
+    path: &Path,
+    m: &Manifest,
+    size: u64,
+    fingerprint: String,
+    contents: Contents,
+) -> BackupSummary {
     BackupSummary {
         path: path.into(),
         format_version: m.format_version,
@@ -145,6 +144,7 @@ fn summary(path: &Path, m: &Manifest, size: u64, fingerprint: String) -> BackupS
         file_count: m.files.len() as u32,
         size_bytes: size,
         fingerprint,
+        contents,
     }
 }
 pub fn get_data_location(state: &DatabaseState) -> DataLocation {
@@ -228,10 +228,15 @@ fn create_locked(
     let parent = destination
         .parent()
         .ok_or_else(|| invalid("Wybierz katalog kopii."))?;
-    if fs::canonicalize(parent)?.starts_with(fs::canonicalize(state.data_dir())?) {
-        return Err(invalid("Zapisz kopię poza aktywnym katalogiem danych."));
+    let full = fs::canonicalize(parent)?;
+    if full.starts_with(state.data_dir().canonicalize()?)
+        || full.starts_with(state.profile_dir().canonicalize()?.join("work"))
+    {
+        return Err(invalid(
+            "Zapisz kopię poza katalogiem danych i plikami roboczymi.",
+        ));
     }
-    let stage = tempfile::tempdir()?;
+    let stage = state.temporary_directory()?;
     let database = stage.path().join("database.sqlite");
     let mut target = Connection::open(&database)?;
     rusqlite::backup::Backup::new(c, &mut target)?.run_to_completion(
@@ -277,8 +282,12 @@ fn create_locked(
             },
         );
     }
-    let archive_path = stage.path().join("archive.zip");
-    let mut writer = zip::ZipWriter::new(fs::File::create(&archive_path)?);
+    // Publish only a fully flushed and verified archive, even on a different volume.
+    let mut pending = tempfile::Builder::new()
+        .prefix(".dzg-")
+        .suffix(".part")
+        .tempfile_in(parent)?;
+    let mut writer = zip::ZipWriter::new(pending.as_file_mut());
     // Stored entries avoid enormous expansion ratios for valid sparse SQLite files.
     let options =
         zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
@@ -291,7 +300,7 @@ fn create_locked(
         .map_err(zip_error)?;
     writer.write_all(&serde_json::to_vec(&manifest).map_err(|e| invalid(e.to_string()))?)?;
     writer.finish().map_err(zip_error)?.sync_all()?;
-    let verified = validate_archive(&archive_path)?;
+    let mut verified = validate_in(pending.path(), Some(state))?.summary;
     let stem = destination
         .file_stem()
         .and_then(|x| x.to_str())
@@ -302,31 +311,13 @@ fn create_locked(
         } else {
             format!("{stem}-{suffix:02}.zip")
         });
-        match fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&path)
-        {
-            Ok(mut file) => {
-                let result = (|| {
-                    std::io::copy(&mut fs::File::open(&archive_path)?, &mut file)?;
-                    file.sync_all()?;
-                    Ok::<_, AppError>(())
-                })();
-                drop(file);
-                if let Err(error) = result {
-                    let _ = fs::remove_file(&path);
-                    return Err(error);
-                }
-                return Ok(summary(
-                    &path,
-                    &manifest,
-                    fs::metadata(&path)?.len(),
-                    verified.summary.fingerprint.clone(),
-                ));
+        match pending.persist_noclobber(&path) {
+            Ok(_) => {
+                verified.path = path;
+                return Ok(verified);
             }
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(e) => return Err(e.into()),
+            Err(e) if e.error.kind() == std::io::ErrorKind::AlreadyExists => pending = e.file,
+            Err(e) => return Err(e.error.into()),
         }
     }
     Err(invalid("Nie można wybrać wolnej nazwy kopii."))
@@ -335,8 +326,16 @@ pub fn create_backup(
     state: &DatabaseState,
     destination: PathBuf,
 ) -> Result<BackupSummary, AppError> {
-    let summary =
-        state.with_assets(|| state.with_connection(|c| create_locked(state, c, &destination)))?;
+    let summary = state.with_assets(|| {
+        let summary = state.with_connection(|c| create_locked(state, c, &destination))?;
+        schedule::record(state, Kind::Manual, &summary).map_err(|_| {
+            invalid(format!(
+                "Kopia jest zapisana w {}. Nie można zaktualizować historii.",
+                summary.path.display()
+            ))
+        })?;
+        Ok(summary)
+    })?;
     // Keep only the timestamp, outside the restored database. A marker failure
     // cannot invalidate an already completed export.
     if let Ok(mut marker) = tempfile::NamedTempFile::new_in(state.profile_dir())
@@ -345,6 +344,28 @@ pub fn create_backup(
         let _ = marker.persist(state.profile_dir().join("last-export.utc"));
     }
     Ok(summary)
+}
+
+pub(crate) fn before_migration(
+    state: &DatabaseState,
+    c: &Connection,
+    old: u32,
+) -> Result<(), AppError> {
+    let path = state
+        .recovery_dir()
+        .join(format!("before-migration-v{old}.zip"));
+    let saved = create_locked(state, c, &path)?;
+    schedule::record(state, Kind::BeforeMigration, &saved)
+}
+
+pub fn local_time(utc: &str) -> String {
+    utc.parse::<jiff::Timestamp>()
+        .map(|t| {
+            t.to_zoned(jiff::tz::TimeZone::system())
+                .strftime("%d.%m.%Y  %H:%M")
+                .to_string()
+        })
+        .unwrap_or_else(|_| "nieznana data".into())
 }
 
 pub fn last_export(state: &DatabaseState) -> Option<String> {
@@ -477,6 +498,10 @@ fn checksum_handle(file: &mut fs::File) -> Result<String, AppError> {
     Ok(format!("{:x}", digest.finalize()))
 }
 fn validate_archive(source: &Path) -> Result<ValidatedBackup, AppError> {
+    validate_in(source, None)
+}
+
+fn validate_in(source: &Path, state: Option<&DatabaseState>) -> Result<ValidatedBackup, AppError> {
     let mut file = fs::File::open(source)?;
     let archive_size = file.metadata()?.len();
     validate_limits(archive_size, 0, 0, 0, 0, 0)?;
@@ -494,7 +519,11 @@ fn validate_archive(source: &Path) -> Result<ValidatedBackup, AppError> {
     {
         return Err(invalid("Niepełna kopia danych."));
     }
-    let stage = tempfile::tempdir()?;
+    let stage = if let Some(db) = state {
+        db.temporary_directory()?
+    } else {
+        tempfile::tempdir()?
+    };
     let data = stage.path().join("data");
     fs::create_dir_all(data.join("assets"))?;
     let mut total: u64 = 0;
@@ -567,6 +596,9 @@ fn validate_archive(source: &Path) -> Result<ValidatedBackup, AppError> {
         return Err(invalid("Nieobsługiwana wersja formatu lub bazy danych."));
     }
     if m.app_version.is_empty()
+        || m.app_version.len() > 40
+        || m.app_version.chars().any(char::is_control)
+        || m.created_at_utc.parse::<jiff::Timestamp>().is_err()
         || m.created_at_utc.len() != 20
         || !m.created_at_utc.ends_with('Z')
         || m.files.len() != observed.len()
@@ -593,7 +625,26 @@ fn validate_archive(source: &Path) -> Result<ValidatedBackup, AppError> {
         ));
     }
     migrations::run(&mut connection)?;
-    super::settings::validate_database(&connection)?;
+    validate_schema(&connection)?;
+    // Only the private staging copy is modified, never the source ZIP.
+    super::recovery::recover_connection(&mut connection)?;
+    let contents = check_contents(&connection)?;
+    normalized_logo(&connection, &data.join("assets"), None)?;
+    drop(connection);
+    let mut source_handle = archive.into_inner();
+    if checksum_handle(&mut source_handle)? != fingerprint {
+        return Err(invalid("Plik kopii zmienił się podczas sprawdzania."));
+    }
+    Ok(ValidatedBackup {
+        directory: stage,
+        summary: summary(source, &m, archive_size, fingerprint, contents),
+    })
+}
+fn validate_schema(connection: &Connection) -> Result<(), AppError> {
+    super::settings::validate_database(connection)?;
+    if connection.prepare("PRAGMA foreign_key_check")?.exists([])? {
+        return Err(invalid("Niespójne powiązania rekordów w bazie."));
+    }
     let mut expected = Connection::open_in_memory()?;
     migrations::run(&mut expected)?;
     for name in [
@@ -613,7 +664,7 @@ fn validate_archive(source: &Path) -> Result<ValidatedBackup, AppError> {
                 |r| r.get(0),
             )
         };
-        if sql(&connection)?
+        if sql(connection)?
             .split_whitespace()
             .collect::<String>()
             .to_lowercase()
@@ -632,7 +683,7 @@ fn validate_archive(source: &Path) -> Result<ValidatedBackup, AppError> {
             )?;
             stmt.query_map([name], |r| r.get(0))?.collect()
         };
-        if triggers(&connection)? != triggers(&expected)? {
+        if triggers(connection)? != triggers(&expected)? {
             return Err(invalid("Kopia zawiera nieobsługiwane wyzwalacze bazy."));
         }
     }
@@ -643,20 +694,67 @@ fn validate_archive(source: &Path) -> Result<ValidatedBackup, AppError> {
     ] {
         connection.prepare(sql)?;
     }
-    // Only the private staging copy is modified, never the source ZIP.
-    super::recovery::recover_connection(&mut connection)?;
-    super::invoices::check_archive(&connection)?;
-    normalized_logo(&connection, &data.join("assets"), None)?;
-    drop(connection);
-    let mut source_handle = archive.into_inner();
-    if checksum_handle(&mut source_handle)? != fingerprint {
-        return Err(invalid("Plik kopii zmienił się podczas sprawdzania."));
+
+    let indexes = |c: &Connection| -> rusqlite::Result<Vec<String>> {
+        let mut stmt = c.prepare(
+            "SELECT sql FROM sqlite_master WHERE type='index' AND sql IS NOT NULL ORDER BY name",
+        )?;
+        stmt.query_map([], |r| r.get(0))?.collect()
+    };
+    if indexes(connection)? != indexes(&expected)? {
+        return Err(invalid("Niezgodne indeksy bazy danych."));
     }
-    Ok(ValidatedBackup {
-        directory: stage,
-        summary: summary(source, &m, archive_size, fingerprint),
+    Ok(())
+}
+
+fn check_contents(c: &Connection) -> Result<Contents, AppError> {
+    if let Some(raw) = c
+        .query_row(
+            "SELECT snapshot FROM draft_recovery WHERE slot=1",
+            [],
+            |row| row.get::<_, String>(0),
+        )
+        .optional()?
+    {
+        super::invoices::decode::<crate::models::invoice::Draft>(&raw)?;
+    }
+    super::invoices::check_archive(c)?;
+    Ok(c.query_row(
+        "SELECT count(number),count(*)-count(number),
+        (SELECT count(*) FROM customers), (SELECT count(*) FROM catalog_items) FROM invoices",
+        [],
+        |r| {
+            Ok(Contents {
+                invoices: r.get(0)?,
+                drafts: r.get(1)?,
+                customers: r.get(2)?,
+                items: r.get(3)?,
+            })
+        },
+    )?)
+}
+
+pub fn check_integrity(db: &DatabaseState) -> Result<Contents, AppError> {
+    db.with_assets(|| {
+        super::settings::get_company_logo_data_url_locked(db)?;
+        db.with_connection(|c| {
+            let integrity: String = c.query_row("PRAGMA integrity_check", [], |r| r.get(0))?;
+            let version: u32 = c.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+            if integrity != "ok" || version != migrations::LATEST_VERSION {
+                return Err(invalid(
+                    "Baza nie przeszła kontroli integralności lub wersji.",
+                ));
+            }
+            validate_schema(c)?;
+            check_contents(c)
+        })
     })
 }
+
+pub fn inspect_local(state: &DatabaseState, source: &Path) -> Result<BackupSummary, AppError> {
+    Ok(validate_in(source, Some(state))?.summary)
+}
+
 pub fn inspect_backup(source: &Path) -> Result<BackupSummary, AppError> {
     Ok(validate_archive(source)?.summary)
 }
@@ -734,7 +832,7 @@ fn restore_locked(
             "Potwierdź zastąpienie wszystkich lokalnych danych.",
         ));
     }
-    let validated = validate_archive(&source)?;
+    let validated = validate_in(&source, Some(state))?;
     if validated.summary.fingerprint != expected_fingerprint {
         return Err(AppError::new(
             "backup_changed",
@@ -742,7 +840,7 @@ fn restore_locked(
         ));
     }
     // Copy to the app-data volume before any live-data mutation; directory renames stay atomic.
-    let stage = tempfile::tempdir_in(state.profile_dir())?;
+    let stage = state.temporary_directory()?;
     let data = stage.path().join("data");
     fs::create_dir_all(&data)?;
     fs::copy(
@@ -758,7 +856,7 @@ fn restore_locked(
             .as_ref()
             .ok_or_else(|| AppError::new("database_closed", "Baza danych jest zamknięta."))?;
         let recovery = create_locked(state, c, &state.recovery_dir().join("before-restore.zip"))?;
-        inspect_backup(&recovery.path)?;
+        schedule::record(state, Kind::BeforeRestore, &recovery)?;
         swap_data(state, connection, &data, || Ok(()))?;
         Ok(RestoreSummary {
             restored_schema_version: migrations::LATEST_VERSION,

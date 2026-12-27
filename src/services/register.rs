@@ -42,6 +42,33 @@ fn summary(row: &rusqlite::Row<'_>) -> rusqlite::Result<Summary> {
     })
 }
 
+// Optional predicates must not mask indexed columns behind OR branches.
+fn filters(f: &Filter) -> (String, Vec<rusqlite::types::Value>) {
+    let mut clause = String::from("WHERE 1");
+    let mut values = Vec::new();
+    if let Some(issued) = f.issued {
+        // Many drafts share NULL. Prefer the ordered date / revision index
+        // over looking up all NULLs and building a temporary sort table.
+        clause.push_str(" AND (number IS NOT NULL)=?");
+        values.push(i64::from(issued).into());
+    }
+    for (predicate, value) in [
+        (" AND issue_date>=?", f.from.as_str()),
+        (" AND issue_date<=?", f.to.as_str()),
+        (" AND currency=? COLLATE NOCASE", f.currency.trim()),
+    ] {
+        if !value.is_empty() {
+            clause.push_str(predicate);
+            values.push(value.to_owned().into());
+        }
+    }
+    if let Some(id) = f.customer_id {
+        clause.push_str(" AND customer_id=?");
+        values.push(id.into());
+    }
+    (clause, values)
+}
+
 pub fn search(
     db: &DatabaseState,
     f: &Filter,
@@ -69,12 +96,7 @@ pub fn search(
     let query = f.query.trim().to_lowercase();
     let buyer = f.buyer.trim().to_lowercase();
     db.with_connection(|c| {
-        let where_sql = "WHERE (?1 IS NULL OR (number IS NOT NULL)=?1)
-                 AND (?2='' OR issue_date>=?2) AND (?3='' OR issue_date<=?3)
-                 AND (?4='' OR currency=?4 COLLATE NOCASE)
-                 AND (?5 IS NULL OR customer_id=?5)";
-        let currency = f.currency.trim();
-        let params = rusqlite::params![f.issued, f.from, f.to, currency, f.customer_id];
+        let (where_sql, mut params) = filters(f);
         let mut sql = format!(
             "SELECT id,number,customer,issue_date,gross_grosz,currency
                  FROM invoices {where_sql} ORDER BY {sort} {dir},id {dir}"
@@ -84,7 +106,7 @@ pub fn search(
             // The common case can stay entirely in SQLite, even for large archives.
             let count = c.query_row(
                 &format!("SELECT count(*) FROM invoices {where_sql}"),
-                params,
+                rusqlite::params_from_iter(params.iter()),
                 |row| row.get::<_, i64>(0),
             )? as usize;
             if start >= count || size == 0 {
@@ -93,26 +115,17 @@ pub fn search(
                     rows: Vec::new(),
                 });
             }
-            sql.push_str(" LIMIT ?6 OFFSET ?7");
+            sql.push_str(" LIMIT ? OFFSET ?");
+            params.push((size.min(count) as i64).into());
+            params.push((start as i64).into());
             let mut stmt = c.prepare(&sql)?;
             let rows = stmt
-                .query_map(
-                    rusqlite::params![
-                        f.issued,
-                        f.from,
-                        f.to,
-                        currency,
-                        f.customer_id,
-                        size.min(count) as i64,
-                        start as i64
-                    ],
-                    summary,
-                )?
+                .query_map(rusqlite::params_from_iter(params.iter()), summary)?
                 .collect::<Result<Vec<_>, _>>()?;
             return Ok(Results { rows, count });
         }
         let mut stmt = c.prepare(&sql)?;
-        let mut rows = stmt.query(params)?;
+        let mut rows = stmt.query(rusqlite::params_from_iter(params.iter()))?;
         let mut result = Results::default();
         while let Some(row) = rows.next()? {
             // SQLite NOCASE alone does not fold Polish characters.
@@ -205,4 +218,45 @@ pub fn overview(
         }
         Ok(data)
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn date_customer_and_recent_queries_use_indexes_on_large_register() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = DatabaseState::open(dir.path().into()).unwrap();
+        let filter = Filter {
+            from: "2026-03-01".into(),
+            to: "2026-03-01".into(),
+            issued: Some(false),
+            ..Default::default()
+        };
+        db.with_connection(|c| {
+            c.execute_batch("WITH RECURSIVE seq(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM seq WHERE x<20000)
+                INSERT INTO invoices(customer,issue_date,currency,snapshot,revision)
+                SELECT 'Test',CASE WHEN x%50=0 THEN '2026-03-01' ELSE '2025-01-01' END,'PLN','{}',x FROM seq;")?;
+            for (f,sort,index) in [
+                (filter.clone(),"issue_date","invoices_date"),
+                (Filter{customer_id:Some(1),..Default::default()},"id","invoices_customer"),
+                (Filter::default(),"revision","invoices_revision"),
+            ] {
+                let (conditions,params)=filters(&f);
+                let sql=format!("EXPLAIN QUERY PLAN SELECT id,customer FROM invoices {conditions} ORDER BY {sort} DESC,id DESC LIMIT 20");
+                let plan=c.prepare(&sql)?.query_map(rusqlite::params_from_iter(params.iter()),|r|r.get::<_,String>(3))?.collect::<Result<Vec<_>,_>>()?.join(" ");
+                assert!(plan.contains(index),"{plan}");
+            }
+            Ok(())
+        }).unwrap();
+        let now = std::time::Instant::now();
+        for page in 0..20 {
+            let result = search(&db, &filter, page, 20).unwrap();
+            assert_eq!(result.rows.len(), 20);
+            assert_eq!(result.count, 400);
+            assert_eq!(result.rows[0].id, 20000 - 1000 * page as i64);
+        }
+        eprintln!("20 pages from 20000 records in {:?}", now.elapsed());
+    }
 }
