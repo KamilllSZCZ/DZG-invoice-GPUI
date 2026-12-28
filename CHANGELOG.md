@@ -1,5 +1,27 @@
 # Dual Zone Garage — historia zmian
 
+## 0.10.0 — instalacja i pierwsze uruchomienie — 28 grudnia 2026
+
+**Wydanie testowe dla Windows x64.** Przed aktualizacją utwórz kopię zapasową ZIP i zamknij wszystkie okna programu. Schemat SQLite 6 i format ZIP 1 pozostają bez zmian.
+
+### Co pobrać
+
+| Plik | Przeznaczenie |
+| --- | --- |
+| `DualZoneGarage-0.10.0-x64.msi` | Instalacja lub aktualizacja programu na bieżącym koncie Windows |
+| `dualzone-garage.exe` | Uruchomienie bez instalacji, z tym samym lokalnym profilem |
+| `SHA256SUMS.txt` | Sumy kontrolne obu plików do porównania z wynikiem `Get-FileHash` |
+
+Pakiety testowe są niepodpisane. [Instrukcja instalacji i pierwszego uruchomienia](https://github.com/KamilllSZCZ/DZG-invoice-GPUI/blob/v0.10.0/README.md#instalacja)
+
+### Najważniejsze zmiany
+
+- Kreator prowadzi przez dane firmy, logo, wygląd i domyślne wartości dokumentów, numerację oraz kopie. Można wznowić konfigurację po zamknięciu programu, odłożyć ją lub przywrócić zweryfikowany ZIP.
+- Polski instalator MSI dodaje skrót w menu Start i opcjonalnie na pulpicie. Wykrywa działający program przed aktualizacją i pozostawia dane po odinstalowaniu.
+- Samodzielny EXE ma metadane Windows oraz statycznie dołączone środowisko MSVC. Pakiety zawierają ten sam plik wykonywalny. Ich sumy SHA-256 znajdują się w `SHA256SUMS.txt`.
+- Dodano testy instalatora, zestaw do prób offline w Windows Sandbox, przygotowanie wydania GitHub z tagu oraz instrukcję ze zrzutami aplikacji.
+- Zaktualizowano zależności `zbus` i `zbus_macros` do 5.19.1 i ponowiono audyt całego pliku `Cargo.lock`.
+
 ## 0.9.0 — klawiatura, widok i wydajność — 27 grudnia 2026
 
 Wydanie testowe dla Windows x64. Schemat SQLite 6 i format ZIP 1 pozostają bez zmian.

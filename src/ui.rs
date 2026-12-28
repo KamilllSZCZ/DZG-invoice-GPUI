@@ -1,13 +1,14 @@
 pub(crate) mod controls;
 mod dashboard;
 mod design;
+mod setup;
 mod shell;
 mod shortcuts;
 mod view;
 use controls::*;
 pub use design::apply_theme;
 use design::*;
-use dualzone_garage_lib::services::view::Preferences as ViewPreferences;
+use dualzone_garage_lib::services::view::{Preferences as ViewPreferences, SetupStep};
 use gpui_kit::{
     assets::IconName as Glyph,
     component::{
@@ -152,7 +153,11 @@ impl Workspace {
             result.notice =
                 format!("Odzyskano niezapisane zmiany jako szkic #{id}. Otwórz Wersje robocze.");
         }
-        result.load_dashboard(cx);
+        if let Some(step) = result.preferences.setup {
+            result.show_setup(step, w, cx);
+        } else {
+            result.load_dashboard(cx);
+        }
         result.start_backup_timer(cx);
         result
     }
@@ -411,6 +416,9 @@ impl Workspace {
                 if let Some((saved, assets)) = result {
                     v.notice = "Zapisano zmiany.".into();
                     v.reload(saved, assets, w, cx);
+                    if let Some(step) = v.preferences.setup {
+                        v.advance_setup(step, w, cx);
+                    }
                 } else {
                     v.navigate(parent, w, cx);
                     v.notice = "Zapisano wpis.".into();
@@ -418,6 +426,24 @@ impl Workspace {
             },
         );
     }
+    fn apply_restored_profile(
+        &mut self,
+        saved: AppSettings,
+        assets: Assets,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.history = history::History::new(w, cx);
+        self.list = directory::DirectoryList::new(w, cx);
+        self.positions.clear();
+        let during_setup = self.preferences.setup.is_some();
+        self.preferences = ViewPreferences::default();
+        if during_setup {
+            self.show_setup(SetupStep::Backups, w, cx);
+        }
+        self.reload(saved, assets, w, cx);
+    }
+
     fn file_button(
         &self,
         id: &'static str,
@@ -455,18 +481,16 @@ impl Workspace {
                         v.load_backups(cx);
                     }
                     if let Some(message) = message {
-                        v.notice = message;
                         v.error = false;
                         if let Some(assets) = assets {
                             if let Some(saved) = saved {
-                                v.history = history::History::new(w, cx);
-                                v.list = directory::DirectoryList::new(w, cx);
-                                v.positions.clear();
-                                v.preferences = ViewPreferences::default();
-                                v.reload(saved, assets, w, cx);
+                                v.apply_restored_profile(saved, assets, w, cx);
                             } else {
                                 v.apply_assets(assets, cx);
                             }
+                        }
+                        if !v.error {
+                            v.notice = message;
                         }
                     }
                 },
@@ -589,7 +613,10 @@ impl Render for Workspace {
         if page != Page::Invoice && !self.history.previewing() {
             panel = panel.track_scroll(&self.page_scroll);
         }
-        if page == Page::Home {
+        let setup = self.preferences.setup;
+        if let Some(step) = setup {
+            panel = self.setup_panel(step, panel, cx);
+        } else if page == Page::Home {
             panel = self.dashboard(panel, cx);
         }
         if matches!(page, Page::History | Page::Drafts)
@@ -604,7 +631,7 @@ impl Render for Workspace {
             panel = self.directory_panel(dir, panel, cx);
         }
         panel = self.page_intro(panel, cx);
-        if page == Page::Company {
+        if (page == Page::Company && setup.is_none()) || setup == Some(SetupStep::Identity) {
             let mut row = card(t)
                 .p_3()
                 .flex_row()
@@ -693,6 +720,9 @@ impl Render for Workspace {
         }
         if page == Page::Backup {
             panel = self.backup_panel(panel, cx);
+        }
+        if let Some(step) = setup {
+            return root.child(self.setup_layout(step, panel, narrow, cx));
         }
         let active_editor = self.editor.as_ref().filter(|_| !self.history.previewing());
         let mut feedback = div().flex().flex_col().flex_1().min_w_0().gap_1();
@@ -810,9 +840,10 @@ pub fn smoke_test(view: Entity<Workspace>, window: &mut Window, cx: &mut App) {
         .and_then(|v| v.parse::<usize>().ok())
         .filter(|n| (1..=10000).contains(n))
     {
+        view.update(cx, |v, _| v.preferences.setup = None);
         performance::measure(view, window, rounds);
     } else {
-        scenarios(view, window, cx);
+        setup::exercise(view, window, 0, std::time::Instant::now());
     }
 }
 

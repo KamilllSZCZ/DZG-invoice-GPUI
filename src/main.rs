@@ -57,7 +57,7 @@ fn run_profile(root: PathBuf) -> Result<(), dualzone_garage_lib::errors::AppErro
     let recovered = dualzone_garage_lib::services::recovery::recover(&db)?;
     let settings = settings::get_settings(&db)?;
     let assets = ui::Assets::load(&db);
-    let view = dualzone_garage_lib::services::view::load(&db);
+    let view = dualzone_garage_lib::services::view::startup(&db);
     gpui_kit::application()
         .with_assets(gpui_kit::assets::AllAssets)
         .run(move |cx| {

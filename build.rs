@@ -5,10 +5,14 @@ fn main() -> Result<(), String> {
         embed_resource::compile_for(
             "installer/garage.rc",
             ["dualzone-garage"],
-            embed_resource::NONE,
+            [
+                concat!("DZ_MAJOR=", env!("CARGO_PKG_VERSION_MAJOR")),
+                concat!("DZ_MINOR=", env!("CARGO_PKG_VERSION_MINOR")),
+                concat!("DZ_PATCH=", env!("CARGO_PKG_VERSION_PATCH")),
+            ],
         )
         .manifest_required()
-        .map_err(|error| format!("Failed to embed Windows icon: {error:?}"))?;
+        .map_err(|error| format!("Failed to embed Windows resources: {error:?}"))?;
     }
     Ok(())
 }

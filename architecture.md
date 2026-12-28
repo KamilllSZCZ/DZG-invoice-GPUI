@@ -42,6 +42,12 @@ Warstwy działają w jednym procesie aplikacji. Do wydruku program uruchamia pom
 
 `Workspace` utrzymuje stan pól i pilnuje niezapisanych zmian. [Kontrolki](src/ui/controls.rs) i [motywy](src/ui/design.rs) są wspólne dla wszystkich stron. Odczyty wykonuj przez `query`, zapisy i długie operacje przez `operation`, a okna systemowe przez `dialog` lub `ask`. Wyniki wracają do kontekstu widoku. Zachowaj blokadę równoczesnych dialogów, przywracanie fokusu i stały kursor.
 
+### Pierwsze uruchomienie
+
+[DatabaseState](src/db/mod.rs) rozpoznaje utworzenie bazy po obsłużeniu przerwanych operacji odtwarzania i przed otwarciem SQLite. [Ustawienia widoku](src/services/view.rs) rozpoczynają konfigurację na nowym profilu. Brak pliku widoku przy istniejącej bazie nie uruchamia kreatora.
+
+[Kreator](src/ui/setup.rs) jest trybem `Workspace`. Używa tych samych pól, walidacji, ochrony edycji i potwierdzania numeracji co ustawienia. Przejście do następnego formularza następuje po udanym zapisie. Wybór logo i zmiana harmonogramu mają osobne operacje. Przywracanie z powitania korzysta z `FileAction::Restore`, po czym wczytuje nowe dane i pokazuje lokalne ustawienia kopii. Przy zwykłym zamknięciu zapisuje się krok konfiguracji. Ukończenie lub odłożenie kreatora usuwa go z preferencji przed przejściem na pulpit.
+
 ### Usługi
 
 - [Faktury](src/services/invoices.rs) łączą [obliczenia](src/services/calculation.rs) z [numeracją](src/services/numbering.rs). Kwoty są w groszach, ilości w tysięcznych. Przydział numeru i zapis migawki mają wspólną transakcję.
@@ -62,7 +68,7 @@ Profil znajduje się w `%APPDATA%\pl.dualzonegarage.invoices`. Pełną listę pl
 | `invoices`, `draft_recovery` | Szkice, niezmienne migawki faktur i ostatni zapis awaryjny |
 | `numbering_series`, `issued_numbers`, `period_counters` | Serie, zajęte numery i liczniki okresów |
 | `data/assets/` | Zarządzane pliki firmy powiązane z bazą |
-| `view.json` | Lokalne położenie i rozmiar okna, stan menu, sortowanie i tekst filtrów. Poza ZIP. Brak lub błąd odczytu przywraca ustawienia domyślne. |
+| `view.json` | Krok kreatora, położenie i rozmiar okna, stan menu, sortowanie i tekst filtrów. Poza ZIP. Brak lub błąd odczytu przywraca ustawienia domyślne. |
 | `backups.json`, `backups/`, `recovery/` | Lokalny harmonogram i historia, domyślny katalog automatycznych ZIP oraz osobne kopie bezpieczeństwa |
 | `work/` | Prywatne katalogi robocze operacji na archiwach i stronach wydruku |
 
@@ -74,7 +80,13 @@ Aplikacja działa offline. `rfd` obsługuje systemowe dialogi. `resvg`, `svg2pdf
 
 ## 6. Wydanie i infrastruktura
 
-Źródłem wersji jest [Cargo.toml](Cargo.toml). [Cargo.lock](Cargo.lock) przypina zależności. [Windows CI](.github/workflows/ci.yml) uruchamia kontrole Rust i audyt. [Skrypt instalatora](installer/build.ps1) przygotowuje EXE i MSI w `dist/`. Instalacja dotyczy bieżącego konta Windows. Odinstalowanie pozostawia profil.
+Źródłem wersji jest [Cargo.toml](Cargo.toml). [Cargo.lock](Cargo.lock) przypina zależności. [build.rs](build.rs) przekazuje wersję do [zasobu Windows](installer/garage.rc). Ikona o identyfikatorze 1 trafia do EXE i klasy okna GPUI.
+
+- [Skrypt wydania](installer/build.ps1) kompiluje program dla `x86_64-pc-windows-msvc` z `+crt-static`. Weryfikuje archiwum WiX i przygotowuje zasoby w `target/installer/`. Jeśli podano certyfikat z magazynu użytkownika, podpisuje kopię EXE przed umieszczeniem w MSI, a następnie gotowy MSI. Materiały uwierzytelniające nie należą do projektu.
+- [Pakiet MSI](installer/garage.wxs) zachowuje stały `UpgradeCode`, sprawdza proces przed wymianą plików i instaluje aplikację dla bieżącego konta w `%LOCALAPPDATA%\Dual Zone Garage`. Skróty i wpisy instalacji należą do MSI. Profil w `%APPDATA%` pozostaje poza jego komponentami. [Okna](installer/interface.wxs) korzystają z [logo](installer/branding.ps1) i [lokalizacji](installer/pl-pl.wxl).
+- [Weryfikacja pakietu](installer/verify.ps1) sprawdza sumy, importy EXE, metadane MSI i EXE, kolejność akcji oraz identyczność EXE po rozpakowaniu. Do `dist/` trafiają dwa pakiety i `SHA256SUMS.txt`.
+- [Próby instalacji](installer/test.ps1) wymagają osobnego pustego konta. Tryb `-PrepareSandbox` zleca [przygotowanie zestawu](installer/sandbox.ps1) na komputerze programisty. [Konfiguracja Windows Sandbox](https://learn.microsoft.com/en-us/windows/security/application-security/application-isolation/windows-sandbox/windows-sandbox-configure-using-wsb-file) montuje do odczytu tylko folder zawierający dwa MSI, samodzielny EXE, sumy oraz skrypt testu. Sieć, mikrofon i przekierowanie schowka są wyłączone. W środowisku testowym wystarczą Windows Installer i Windows PowerShell 5.1. Skrypt odczytuje wersję z EXE, sprawdza ją z metadanymi MSI i zapisuje logi w katalogu tymczasowym gościa.
+- [Windows CI](.github/workflows/ci.yml) uruchamia kontrole Rust, testy pakietów i audyt. Zadanie publikacji potrzebuje tagu zgodnego z wersją, wpisu w historii zmian i udanych kontroli. Tylko to zadanie otrzymuje prawo zapisu do GitHub Releases. Nie ma połączenia z aplikacją ani danymi użytkownika.
 
 ## 7. Bezpieczeństwo i prywatność
 
@@ -98,7 +110,7 @@ Przy pracach nad ergonomią i wydajnością zachowaj obsługę klawiatury, ochro
 | Projekt | Dual Zone Garage |
 | Repozytorium | [KamilllSZCZ/DZG-invoice-GPUI](https://github.com/KamilllSZCZ/DZG-invoice-GPUI) |
 | Właściciel repozytorium | [KamilllSZCZ](https://github.com/KamilllSZCZ) |
-| Aktualizacja | 2026-12-27 · v0.9.0 |
+| Aktualizacja | 2026-12-28 · v0.10.0 |
 
 ## 11. Słownik
 

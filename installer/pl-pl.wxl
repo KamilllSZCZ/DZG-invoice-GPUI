@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<WixLocalization Culture="pl-pl" Codepage="1250" xmlns="http://schemas.microsoft.com/wix/2006/localization">
+  <!-- Leave the native Windows background under the text in both light and dark mode. -->
+  <UI Dialog="FatalError" Control="Bitmap" Width="118" />
+  <UI Dialog="UserExit" Control="Bitmap" Width="118" />
+  <UI Dialog="ExitDialog" Control="Bitmap" Width="118" />
+  <UI Dialog="PrepareDlg" Control="Bitmap" Width="118" />
+  <UI Dialog="ResumeDlg" Control="Bitmap" Width="118" />
+  <UI Dialog="MaintenanceWelcomeDlg" Control="Bitmap" Width="118" />
+  <UI Dialog="FilesInUse" Control="BannerBitmap" X="326" Width="44" />
+  <UI Dialog="MsiRMFilesInUse" Control="BannerBitmap" X="326" Width="44" />
+  <UI Dialog="ProgressDlg" Control="BannerBitmap" X="326" Width="44" />
+  <UI Dialog="OutOfRbDiskDlg" Control="BannerBitmap" X="326" Width="44" />
+  <UI Dialog="OutOfDiskDlg" Control="BannerBitmap" X="326" Width="44" />
+  <UI Dialog="MaintenanceTypeDlg" Control="BannerBitmap" X="326" Width="44" />
+  <UI Dialog="VerifyReadyDlg" Control="BannerBitmap" X="326" Width="44" />
+</WixLocalization>

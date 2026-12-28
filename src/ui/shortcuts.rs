@@ -80,6 +80,15 @@ impl Workspace {
 
     fn handle_shortcut(&mut self, action: Shortcut, w: &mut Window, cx: &mut Context<Self>) {
         let page = self.form.page;
+        if let Some(step) = self.preferences.setup {
+            match action {
+                Shortcut::Cancel if !self.notice.is_empty() => self.changed(cx),
+                Shortcut::Cancel => self.setup_back(step, w, cx),
+                Shortcut::Save if !page.fields().is_empty() => self.setup_next(step, w, cx),
+                _ => (),
+            }
+            return;
+        }
         match action {
             Shortcut::New => self.jump(Page::Invoice, w, cx),
             Shortcut::Settings => self.jump(Page::Company, w, cx),

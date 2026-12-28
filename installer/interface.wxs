@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Fragment>
+    <UI Id="GarageUI">
+      <TextStyle Id="WixUI_Font_Normal" FaceName="Segoe UI" Size="9" />
+      <TextStyle Id="WixUI_Font_Bigger" FaceName="Segoe UI" Size="12" Bold="yes" />
+      <TextStyle Id="WixUI_Font_Title" FaceName="Segoe UI" Size="9" Bold="yes" />
+      <TextStyle Id="GarageAccent" FaceName="Segoe UI" Size="9" Bold="yes" />
+      <Property Id="DefaultUIFont" Value="WixUI_Font_Normal" />
+      <Property Id="WixUI_Mode" Value="Minimal" />
+      <Dialog Id="GarageWelcome" Width="370" Height="270" Title="[ProductName] — instalator">
+        <Control Id="Background" Type="Bitmap" X="0" Y="0" Width="118" Height="234" Text="WixUI_Bmp_Dialog" TabSkip="yes" />
+        <Control Id="Version" Type="Text" X="137" Y="20" Width="215" Height="15" NoPrefix="yes" Text="{\GarageAccent}WINDOWS x64     /     [ProductVersion]" />
+        <Control Id="Title" Type="Text" X="137" Y="40" Width="220" Height="24" NoPrefix="yes" Text="{\WixUI_Font_Bigger}Dual Zone Garage" />
+        <Control Id="Details" Type="Text" X="137" Y="75" Width="216" Height="54" NoPrefix="yes" Text="Program do faktur zostanie zainstalowany na Twoim koncie. Skrót znajdziesz w menu Start. Faktury i ustawienia pozostaną w profilu użytkownika." />
+        <Control Id="Desktop" Type="CheckBox" X="137" Y="137" Width="215" Height="18" Property="DESKTOPSHORTCUT" CheckBoxValue="1" Text="Dodaj także skrót na &amp;pulpicie" />
+        <Control Id="Hint" Type="Text" X="137" Y="174" Width="214" Height="43" NoPrefix="yes" Text="Przed instalacją zapisz swoją pracę i zamknij wszystkie okna Dual Zone Garage." />
+        <Control Id="Line" Type="Line" X="0" Y="234" Width="370" Height="0" />
+        <Control Id="VersionInfo" Type="Text" X="12" Y="246" Width="180" Height="14" Text="Instalacja dla bieżącego użytkownika" />
+        <Control Id="Install" Type="PushButton" X="213" Y="242" Width="80" Height="19" Default="yes" Text="&amp;Zainstaluj">
+          <Publish Event="EndDialog" Value="Return">1</Publish>
+        </Control>
+        <Control Id="Cancel" Type="PushButton" X="298" Y="242" Width="60" Height="19" Cancel="yes" Text="Anuluj">
+          <Publish Event="SpawnDialog" Value="CancelDlg">1</Publish>
+        </Control>
+      </Dialog>
+      <DialogRef Id="ErrorDlg" />
+      <DialogRef Id="FatalError" />
+      <DialogRef Id="FilesInUse" />
+      <DialogRef Id="MsiRMFilesInUse" />
+      <DialogRef Id="PrepareDlg" />
+      <DialogRef Id="ProgressDlg" />
+      <DialogRef Id="ResumeDlg" />
+      <DialogRef Id="UserExit" />
+      <Publish Dialog="ExitDialog" Control="Finish" Event="EndDialog" Value="Return" Order="999">1</Publish>
+      <Publish Dialog="MaintenanceWelcomeDlg" Control="Next" Event="NewDialog" Value="MaintenanceTypeDlg">1</Publish>
+      <Publish Dialog="MaintenanceTypeDlg" Control="RepairButton" Event="NewDialog" Value="VerifyReadyDlg">1</Publish>
+      <Publish Dialog="MaintenanceTypeDlg" Control="RemoveButton" Event="NewDialog" Value="VerifyReadyDlg">1</Publish>
+      <Publish Dialog="MaintenanceTypeDlg" Control="Back" Event="NewDialog" Value="MaintenanceWelcomeDlg">1</Publish>
+      <Publish Dialog="VerifyReadyDlg" Control="Back" Event="NewDialog" Value="MaintenanceTypeDlg">1</Publish>
+      <InstallUISequence>
+        <Show Dialog="GarageWelcome" Before="ProgressDlg">NOT Installed</Show>
+      </InstallUISequence>
+    </UI>
+    <UIRef Id="WixUI_Common" />
+  </Fragment>
+</Wix>

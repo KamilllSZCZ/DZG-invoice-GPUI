@@ -2,6 +2,15 @@
 /target/
 /dist/
 /.tools/
+/archive/windows/
+
+# Keep local code signing material out of Git
+*.pfx
+*.p12
+*.key
+*.pem
+*.cer
+*.crt
 
 # Local tools and logs
 /.vs/

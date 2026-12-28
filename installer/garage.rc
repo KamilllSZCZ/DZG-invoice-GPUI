@@ -1,1 +1,31 @@
+#pragma code_page(65001)
+#define STRINGIFY_INNER(v) #v
+#define STRINGIFY(v) STRINGIFY_INNER(v)
+#define DZ_VERSION STRINGIFY(DZ_MAJOR) "." STRINGIFY(DZ_MINOR) "." STRINGIFY(DZ_PATCH)
+
 1 ICON "installer/garage.ico"
+
+1 VERSIONINFO
+FILEVERSION DZ_MAJOR,DZ_MINOR,DZ_PATCH,0
+PRODUCTVERSION DZ_MAJOR,DZ_MINOR,DZ_PATCH,0
+FILEOS 0x40004
+FILETYPE 1
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "041504B0"
+        BEGIN
+            VALUE "CompanyName", "Dual Zone Garage"
+            VALUE "FileDescription", "Dual Zone Garage – faktury"
+            VALUE "FileVersion", DZ_VERSION
+            VALUE "InternalName", "dualzone-garage"
+            VALUE "OriginalFilename", "dualzone-garage.exe"
+            VALUE "ProductName", "Dual Zone Garage"
+            VALUE "ProductVersion", DZ_VERSION
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0415, 1200
+    END
+END

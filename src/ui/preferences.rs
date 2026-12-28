@@ -75,7 +75,7 @@ impl Workspace {
     pub(super) fn page_intro(&self, mut p: Stateful<Div>, cx: &Context<Self>) -> Stateful<Div> {
         let page = self.form.page;
         let t = Theme::global(cx);
-        if page.settings() {
+        if page.settings() && self.preferences.setup.is_none() {
             let mut tabs = div().flex().flex_none().gap_1().flex_wrap();
             for (dest, label) in SETTINGS {
                 tabs = tabs.child(
@@ -86,6 +86,12 @@ impl Workspace {
             p = p.child(tabs);
         }
         let (title, description) = match page {
+            Page::Company if self.preferences.setup.is_some() => (
+                "Dane firmy", "Wpisz nazwę i adres sprzedawcy. Pozostałe dane uzupełnij zgodnie z potrzebami firmy.",
+            ),
+            Page::Backup if self.preferences.setup.is_some() => (
+                "Kopie zapasowe", "Wybierz częstotliwość, limit kopii i bezpieczne miejsce na archiwa. Możesz też wyłączyć harmonogram.",
+            ),
             Page::Company => (
                 "Dane firmy",
                 "Nazwa i adres sprzedawcy są potrzebne do wystawienia faktury. Logo zapisuje się niezależnie od formularza.",
@@ -138,7 +144,9 @@ impl Workspace {
             .flex_1()
             .min_w_0()
             .gap_1()
-            .child(heading().child(title))
+            .when(self.preferences.setup.is_none(), |d| {
+                d.child(heading().child(title))
+            })
             .child(caption(t).child(description));
         if let Some(name) = self.similar_customer(cx) {
             intro = intro.child(
@@ -167,7 +175,7 @@ impl Workspace {
                     .child(format!("Kolejne numery   {}", self.series_preview)),
             );
         }
-        if page == Page::Backup {
+        if page == Page::Backup && self.preferences.setup.is_none() {
             intro = intro.child(format!(
                 "Ostatni eksport ręczny   {}",
                 self.last_export.as_deref().unwrap_or("brak informacji")

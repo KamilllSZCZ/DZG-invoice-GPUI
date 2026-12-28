@@ -173,6 +173,20 @@ impl Workspace {
                     .on_click(cx.listener(move|v,_,w,cx|v.set_policy(reset.clone(),false,w,cx))))))
     }
 
+    pub(super) fn schedule_summary(&self) -> String {
+        let Some(status) = &self.backups.status else {
+            return "Nie udało się odczytać harmonogramu".into();
+        };
+        let policy = &status.journal.policy;
+        let interval = match policy.frequency {
+            Frequency::Off => return "Wyłączone".into(),
+            Frequency::Hourly => "Co godzinę",
+            Frequency::Daily => "Codziennie",
+            Frequency::Weekly => "Co tydzień",
+        };
+        format!("{interval}  ·  limit kopii: {}", policy.keep)
+    }
+
     fn backup_history(&self, status: &Status, cx: &Context<Self>) -> Div {
         let t = Theme::global(cx);
         let history = &status.journal.history;
@@ -294,6 +308,16 @@ impl Workspace {
     pub(super) fn backup_panel(&self, panel: Stateful<Div>, cx: &Context<Self>) -> Stateful<Div> {
         let t = Theme::global(cx);
         let status = self.backups.status.as_ref();
+        if self.preferences.setup.is_some() {
+            return match status {
+                Some(status) => panel.child(self.policy_card(status, cx)),
+                None if self.loading => panel.child(loading(t, "Wczytywanie ustawień kopii…")),
+                None => panel.child(
+                    button("retry-policy", "Wczytaj ponownie", false)
+                        .on_click(cx.listener(|v, _, _, cx| v.load_backups(cx))),
+                ),
+            };
+        }
         let mut main =
             card(t)
                 .p_4()

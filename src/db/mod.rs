@@ -10,6 +10,7 @@ pub struct DatabaseState {
     assets_lock: Mutex<()>,
     connection: Mutex<Option<Connection>>,
     profile_dir: PathBuf,
+    new_profile: bool,
     data_dir: PathBuf,
     assets_dir: PathBuf,
     recovery_dir: PathBuf,
@@ -73,9 +74,10 @@ impl DatabaseState {
             }
         }
         let path = active_data_dir.join("app.sqlite");
-        if (!path.try_exists()?
+        let new_profile = !path.try_exists()?;
+        if (new_profile
             && (data_dir.join("backups.json").try_exists()? || assets_dir.try_exists()?))
-            || (path.try_exists()? && fs::metadata(&path)?.len() == 0)
+            || (!new_profile && fs::metadata(&path)?.len() == 0)
         {
             return Err(AppError::new(
                 "recovery_required",
@@ -98,6 +100,7 @@ impl DatabaseState {
             assets_lock: Mutex::new(()),
             connection: Mutex::new(Some(connection)),
             profile_dir: data_dir,
+            new_profile,
             data_dir: active_data_dir,
             assets_dir,
             recovery_dir,
@@ -127,6 +130,10 @@ impl DatabaseState {
             })?;
             operation(connection)
         })
+    }
+
+    pub(crate) fn is_new_profile(&self) -> bool {
+        self.new_profile
     }
 
     pub fn profile_dir(&self) -> &Path {

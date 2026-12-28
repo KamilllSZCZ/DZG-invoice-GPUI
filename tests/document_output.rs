@@ -180,7 +180,7 @@ fn long_invoice_random_access_and_page_breaks() {
             .any(|part| part == pages.as_bytes())
     );
     if std::env::var_os("DZ_TEST_PDF").is_some() {
-        let path = std::path::Path::new("target/verify070");
+        let path = std::path::Path::new("target/document-output");
         fs::create_dir_all(path).unwrap();
         fs::write(path.join("long.pdf"), pdf).unwrap();
     }
@@ -189,7 +189,7 @@ fn long_invoice_random_access_and_page_breaks() {
 #[test]
 fn document_verification_fixtures() {
     let export = std::env::var_os("DZ_TEST_PDF").is_some();
-    let path = std::path::Path::new("target/verify070");
+    let path = std::path::Path::new("target/document-output");
     if export {
         fs::create_dir_all(path).unwrap();
     }

@@ -45,9 +45,21 @@ impl Default for DirectoryView {
     }
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SetupStep {
+    Welcome,
+    Company,
+    Identity,
+    Documents,
+    Numbering,
+    Backups,
+    Summary,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Preferences {
+    pub setup: Option<SetupStep>,
     pub window: Option<Placement>,
     pub collapsed: bool,
     pub invoices: Filter,
@@ -59,6 +71,7 @@ pub struct Preferences {
 impl Default for Preferences {
     fn default() -> Self {
         Self {
+            setup: None,
             window: None,
             collapsed: false,
             invoices: Filter::default(),
@@ -70,6 +83,15 @@ impl Default for Preferences {
             catalog: DirectoryView::default(),
         }
     }
+}
+
+// An existing database without view.json is an upgrade, not a fresh installation.
+pub fn startup(db: &DatabaseState) -> Preferences {
+    let mut view = load(db);
+    if db.is_new_profile() {
+        view.setup = Some(SetupStep::Welcome);
+    }
+    view
 }
 
 pub fn load(db: &DatabaseState) -> Preferences {
@@ -105,6 +127,30 @@ pub fn save(db: &DatabaseState, view: &Preferences) -> Result<(), AppError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn setup_only_starts_on_new_profiles_and_resumes_after_close() {
+        let tmp = tempfile::tempdir().unwrap();
+        let open = || DatabaseState::open(tmp.path().into()).unwrap();
+        let db = open();
+        let mut view = startup(&db);
+        assert_eq!(view.setup, Some(SetupStep::Welcome));
+        view.setup = Some(SetupStep::Numbering);
+        save(&db, &view).unwrap();
+        drop(db);
+        let db = open();
+        let mut resumed = startup(&db);
+        assert_eq!(resumed.setup, Some(SetupStep::Numbering));
+        resumed.setup = None;
+        save(&db, &resumed).unwrap();
+        drop(db);
+        assert_eq!(startup(&open()).setup, None);
+        std::fs::write(tmp.path().join(FILE), br#"{"collapsed":true}"#).unwrap();
+        let legacy = startup(&open());
+        assert!(legacy.collapsed && legacy.setup.is_none());
+        std::fs::remove_file(tmp.path().join(FILE)).unwrap();
+        assert_eq!(startup(&open()).setup, None);
+    }
+
     #[test]
     fn view_is_local_atomic_and_does_not_restore_document_scope() {
         let tmp = tempfile::tempdir().unwrap();
